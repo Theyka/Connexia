@@ -92,17 +92,46 @@ enum Command {
     Close,
 }
 
-type Registry = Mutex<HashMap<String, mpsc::Sender<Command>>>;
+/// Lets [`rdp_close`] interrupt a connection attempt. The command channel is
+/// only drained by the interactive session loop, so while the session thread is
+/// blocked resolving, connecting or handshaking it would not see
+/// [`Command::Close`].
+#[derive(Clone, Default)]
+struct CancelToken(Arc<AtomicBool>);
+
+impl CancelToken {
+    fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+struct SessionHandle {
+    tx: mpsc::Sender<Command>,
+    cancel: CancelToken,
+}
+
+type Registry = Mutex<HashMap<String, SessionHandle>>;
 
 fn registry() -> &'static Registry {
     static REGISTRY: OnceLock<Registry> = OnceLock::new();
     REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Locks `mutex` even if another thread panicked while holding it. The guarded
+/// values are only ever replaced wholesale, so they cannot be left half-updated,
+/// and one failed session must not take down every other one.
+fn lock_ignoring_poison<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|error| error.into_inner())
+}
+
 fn send_command(session_id: &str, command: Command) {
-    let guard = registry().lock().unwrap();
-    if let Some(tx) = guard.get(session_id) {
-        let _ = tx.send(command);
+    let guard = lock_ignoring_poison(registry());
+    if let Some(handle) = guard.get(session_id) {
+        let _ = handle.tx.send(command);
     }
 }
 
@@ -116,15 +145,32 @@ pub fn rdp_start(
     sink: StreamSink<RdpEvent>,
 ) {
     let (tx, rx) = mpsc::channel::<Command>();
-    registry().lock().unwrap().insert(session_id.clone(), tx);
+    let cancel = CancelToken::default();
+    lock_ignoring_poison(registry()).insert(
+        session_id.clone(),
+        SessionHandle {
+            tx,
+            cancel: cancel.clone(),
+        },
+    );
 
     std::thread::spawn(move || {
-        if let Err(e) = run_session(&options, &sink, &rx) {
-            let _ = sink.add(RdpEvent::Error {
-                message: format!("{e:#}"),
-            });
+        // A panic (e.g. in a decoder fed by a misbehaving server) must still
+        // unregister the session and tell the UI that it ended.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run_session(&options, &sink, &rx, &cancel)
+        }))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("internal error in the RDP engine")));
+
+        if let Err(e) = result {
+            // Errors after a cancellation are just the aborted connection.
+            if !cancel.is_cancelled() {
+                let _ = sink.add(RdpEvent::Error {
+                    message: format!("{e:#}"),
+                });
+            }
         }
-        registry().lock().unwrap().remove(&session_id);
+        lock_ignoring_poison(registry()).remove(&session_id);
         let _ = sink.add(RdpEvent::Disconnected {
             reason: "Session ended".to_owned(),
         });
@@ -178,7 +224,11 @@ pub fn rdp_cancel_clipboard_transfer(session_id: String) {
 }
 
 pub fn rdp_close(session_id: String) {
-    send_command(&session_id, Command::Close);
+    let guard = lock_ignoring_poison(registry());
+    if let Some(handle) = guard.get(&session_id) {
+        let _ = handle.tx.send(Command::Close);
+        handle.cancel.cancel();
+    }
 }
 
 /// A connection attempt can fail either during security negotiation (which we
@@ -187,6 +237,11 @@ pub fn rdp_close(session_id: String) {
 #[derive(Debug)]
 enum ConnectFailure {
     Negotiation(ironrdp::pdu::nego::FailureCode),
+    /// The connection failed during initiation, before the security upgrade and
+    /// before any credentials were sent. This can be a read failure caused by a
+    /// server closing the connection instead of returning an explicit
+    /// negotiation failure; it is safe to retry with Standard RDP Security.
+    Initiation(anyhow::Error),
     Other(anyhow::Error),
 }
 
@@ -194,7 +249,7 @@ impl ConnectFailure {
     fn into_anyhow(self) -> anyhow::Error {
         match self {
             Self::Negotiation(code) => describe_negotiation_code(code),
-            Self::Other(error) => error,
+            Self::Initiation(error) | Self::Other(error) => error,
         }
     }
 }
@@ -204,7 +259,7 @@ fn describe_connect_error(error: connector::ConnectorError) -> anyhow::Error {
         return describe_negotiation_code(failure.code());
     }
 
-    anyhow::anyhow!("begin RDP connection: {error}")
+    anyhow::anyhow!("begin RDP connection: {}", error_chain(&error))
 }
 
 fn describe_negotiation_code(code: ironrdp::pdu::nego::FailureCode) -> anyhow::Error {
@@ -500,6 +555,7 @@ fn run_session(
     options: &RdpConnectOptions,
     sink: &StreamSink<RdpEvent>,
     rx: &mpsc::Receiver<Command>,
+    cancel: &CancelToken,
 ) -> anyhow::Result<()> {
     // Auto-logon is attempted first. Some servers (notably Oracle Cloud VMs
     // still using the initial account that mandates a password change) reject it
@@ -517,7 +573,7 @@ fn run_session(
             "run_session: new connection attempt (autologon={autologon})"
         ));
 
-        match run_session_once(options, sink, rx, autologon, &mut clipboard)? {
+        match run_session_once(options, sink, rx, cancel, autologon, &mut clipboard)? {
             SessionOutcome::Ended => return Ok(()),
             SessionOutcome::RetryWithoutAutologon => {
                 tracing::info!(
@@ -551,6 +607,7 @@ fn run_session_once(
     options: &RdpConnectOptions,
     sink: &StreamSink<RdpEvent>,
     rx: &mpsc::Receiver<Command>,
+    cancel: &CancelToken,
     autologon: bool,
     clipboard: &mut crate::rdp_clipboard::ClipboardSession,
 ) -> anyhow::Result<SessionOutcome> {
@@ -560,6 +617,7 @@ fn run_session_once(
         options.port,
         autologon,
         clipboard.factory(),
+        cancel,
     )?;
 
     // Move socket writes to a background thread when possible so large
@@ -898,28 +956,16 @@ fn run_session_once(
                     right: width.saturating_sub(1),
                     bottom: height.saturating_sub(1),
                 };
-                let pixels = pack_rect(&image, &full);
-                sink.add(RdpEvent::FrameUpdate {
-                    x: full.left,
-                    y: full.top,
-                    width: full.width(),
-                    height: full.height(),
-                    pixels,
-                })
-                .ok();
+                if let Some(update) = frame_update(&image, &full) {
+                    sink.add(update).ok();
+                }
             }
         } else if visible {
             if let Some(rect) = dirty.take() {
                 if last_frame.elapsed() >= FRAME_INTERVAL {
-                    let pixels = pack_rect(&image, &rect);
-                    sink.add(RdpEvent::FrameUpdate {
-                        x: rect.left,
-                        y: rect.top,
-                        width: rect.width(),
-                        height: rect.height(),
-                        pixels,
-                    })
-                    .ok();
+                    if let Some(update) = frame_update(&image, &rect) {
+                        sink.add(update).ok();
+                    }
                     last_frame = Instant::now();
                 } else {
                     dirty = Some(rect);
@@ -954,7 +1000,7 @@ impl Writer {
     /// framed transport. Returns `None` when the transport cannot be shared
     /// (TLS), in which case writes remain inline.
     fn spawn(framed: &ClientFramed) -> Option<Self> {
-        let RdpStream::Plain(stream) = framed.get_inner().0 else {
+        let RdpStream::Plain(Transport { stream, .. }) = framed.get_inner().0 else {
             return None;
         };
         let mut write_sock = stream.try_clone().ok()?;
@@ -1079,21 +1125,47 @@ fn union(a: &InclusiveRectangle, b: &InclusiveRectangle) -> InclusiveRectangle {
     }
 }
 
-fn pack_rect(image: &DecodedImage, rect: &InclusiveRectangle) -> Vec<u8> {
-    let bpp = image.bytes_per_pixel();
-    let stride = image.stride();
+/// Clips `rect` to a `width` x `height` framebuffer. Returns `None` when nothing
+/// is left, including for a zero-sized framebuffer.
+fn clip_rect(rect: &InclusiveRectangle, width: u16, height: u16) -> Option<InclusiveRectangle> {
+    let right = rect.right.min(width.checked_sub(1)?);
+    let bottom = rect.bottom.min(height.checked_sub(1)?);
+    if rect.left > right || rect.top > bottom {
+        return None;
+    }
+    Some(InclusiveRectangle {
+        left: rect.left,
+        top: rect.top,
+        right,
+        bottom,
+    })
+}
+
+/// Builds the UI update for the dirty `rect`. The rectangle comes from the
+/// server, so it is clipped to the framebuffer before any pixels are read.
+fn frame_update(image: &DecodedImage, rect: &InclusiveRectangle) -> Option<RdpEvent> {
+    let rect = clip_rect(rect, image.width(), image.height())?;
+    let pixels = pack_rect(image.data(), image.stride(), image.bytes_per_pixel(), &rect)?;
+    Some(RdpEvent::FrameUpdate {
+        x: rect.left,
+        y: rect.top,
+        width: rect.width(),
+        height: rect.height(),
+        pixels,
+    })
+}
+
+fn pack_rect(data: &[u8], stride: usize, bpp: usize, rect: &InclusiveRectangle) -> Option<Vec<u8>> {
     let width = usize::from(rect.width());
     let height = usize::from(rect.height());
-    let data = image.data();
 
     let mut out = Vec::with_capacity(width * height * bpp);
     for row in 0..height {
         let y = usize::from(rect.top) + row;
         let start = usize::from(rect.left) * bpp + y * stride;
-        let end = start + width * bpp;
-        out.extend_from_slice(&data[start..end]);
+        out.extend_from_slice(data.get(start..start + width * bpp)?);
     }
-    out
+    Some(out)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1190,11 +1262,76 @@ fn platform() -> MajorPlatformType {
     }
 }
 
+/// How long the server may take to answer each step of the connection sequence.
+const HANDSHAKE_READ_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The TCP socket of a session.
+///
+/// While the connection sequence runs, a blocked read periodically checks
+/// whether the session was closed. (Shutting the socket down from another thread
+/// does not reliably wake a blocked `recv` on Windows.)
+struct Transport {
+    stream: TcpStream,
+    /// `Some` until the connection sequence is done.
+    handshake: Option<CancelToken>,
+}
+
+impl Transport {
+    fn handshaking(stream: TcpStream, cancel: CancelToken) -> std::io::Result<Self> {
+        stream.set_read_timeout(Some(CANCEL_POLL_INTERVAL))?;
+        Ok(Self {
+            stream,
+            handshake: Some(cancel),
+        })
+    }
+
+    /// Switches to plain reads that time out after `read_timeout`.
+    fn finish_handshake(&mut self, read_timeout: Duration) -> std::io::Result<()> {
+        self.handshake = None;
+        self.stream.set_read_timeout(Some(read_timeout))
+    }
+}
+
+impl std::io::Read for Transport {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let Some(cancel) = &self.handshake else {
+            return self.stream.read(buf);
+        };
+
+        let deadline = Instant::now() + HANDSHAKE_READ_TIMEOUT;
+        loop {
+            if cancel.is_cancelled() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionAborted,
+                    "connection cancelled",
+                ));
+            }
+            match self.stream.read(buf) {
+                Err(e) if is_read_timeout(&e) && Instant::now() < deadline => {}
+                result => return result,
+            }
+        }
+    }
+}
+
+impl std::io::Write for Transport {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.stream.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+type TlsStream =
+    tokio_rustls::rustls::StreamOwned<tokio_rustls::rustls::ClientConnection, Transport>;
+
 /// The transport under the RDP framing layer: either a TLS-upgraded stream
 /// (enhanced security) or the raw TCP stream (legacy Standard RDP Security).
 enum RdpStream {
-    Tls(tokio_rustls::rustls::StreamOwned<tokio_rustls::rustls::ClientConnection, TcpStream>),
-    Plain(TcpStream),
+    Tls(TlsStream),
+    Plain(Transport),
 }
 
 impl std::io::Read for RdpStream {
@@ -1223,10 +1360,10 @@ impl std::io::Write for RdpStream {
 }
 
 impl RdpStream {
-    fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
+    fn transport_mut(&mut self) -> &mut Transport {
         match self {
-            Self::Tls(stream) => stream.sock.set_read_timeout(timeout),
-            Self::Plain(stream) => stream.set_read_timeout(timeout),
+            Self::Tls(stream) => &mut stream.sock,
+            Self::Plain(transport) => transport,
         }
     }
 }
@@ -1246,8 +1383,17 @@ fn connect(
     port: u16,
     autologon: bool,
     clipboard_factory: Option<&(dyn ironrdp::cliprdr::backend::CliprdrBackendFactory + Send)>,
+    cancel: &CancelToken,
 ) -> anyhow::Result<(ConnectionResult, ClientFramed, Vec<u8>, Option<RdpSecurity>)> {
-    match connect_with_modes(options, &server_name, port, autologon, None, clipboard_factory) {
+    match connect_with_modes(
+        options,
+        &server_name,
+        port,
+        autologon,
+        None,
+        clipboard_factory,
+        cancel,
+    ) {
         Ok(result) => Ok(result),
         Err(failure) => {
             if explicit_domain(options).is_none()
@@ -1265,6 +1411,7 @@ fn connect(
                         autologon,
                         Some(domain.as_str()),
                         clipboard_factory,
+                        cancel,
                     )
                     .map_err(failure_into_anyhow);
                 }
@@ -1285,6 +1432,7 @@ fn connect_with_modes(
     autologon: bool,
     domain_override: Option<&str>,
     clipboard_factory: Option<&(dyn ironrdp::cliprdr::backend::CliprdrBackendFactory + Send)>,
+    cancel: &CancelToken,
 ) -> Result<(ConnectionResult, ClientFramed, Vec<u8>, Option<RdpSecurity>), ConnectFailure> {
     match connect_attempt(
         options,
@@ -1294,6 +1442,7 @@ fn connect_with_modes(
         autologon,
         domain_override,
         clipboard_factory,
+        cancel,
     ) {
         Ok(result) => {
             crate::rdp_trace::line("connect: Enhanced attempt succeeded");
@@ -1320,6 +1469,34 @@ fn connect_with_modes(
                 autologon,
                 domain_override,
                 clipboard_factory,
+                cancel,
+            );
+            match &result {
+                Ok(_) => crate::rdp_trace::line("connect: Standard attempt succeeded"),
+                Err(error) => crate::rdp_trace::line(&format!(
+                    "connect: Standard attempt FAILED: {error:?}"
+                )),
+            }
+            result
+        }
+        // Some Windows RDP servers close the socket while negotiating NLA
+        // instead of returning SSL_NOT_ALLOWED_BY_SERVER. This happens before
+        // the security upgrade, so no credentials have been sent; retry with
+        // legacy Standard RDP Security just as we do for the explicit failure.
+        Err(ConnectFailure::Initiation(error)) => {
+            crate::rdp_trace::line(&format!(
+                "connect: Enhanced attempt initiation failed: {error:#}; retrying with Standard RDP Security"
+            ));
+
+            let result = connect_attempt(
+                options,
+                server_name,
+                port,
+                SecurityMode::Standard,
+                autologon,
+                domain_override,
+                clipboard_factory,
+                cancel,
             );
             match &result {
                 Ok(_) => crate::rdp_trace::line("connect: Standard attempt succeeded"),
@@ -1371,10 +1548,69 @@ fn client_logon_domain() -> Option<String> {
 fn is_credssp_logon_failure(failure: &ConnectFailure) -> bool {
     let text = match failure {
         ConnectFailure::Other(error) => format!("{error:#}"),
-        ConnectFailure::Negotiation(_) => return false,
+        ConnectFailure::Negotiation(_) | ConnectFailure::Initiation(_) => return false,
     };
     let lower = text.to_ascii_lowercase();
     text.contains("STATUS_LOGON_FAILURE") || lower.contains("0xc000006d")
+}
+
+/// How long to wait for one resolved address to accept the TCP connection.
+const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// How often a pending TCP connection checks whether the session was closed.
+const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Resolves `server_name` and connects to the first address that answers.
+///
+/// Name resolution and `connect` cannot be interrupted, so they run on a helper
+/// thread: closing the session releases it right away and the helper finishes
+/// on its own once its bounded timeout elapses.
+fn connect_tcp(server_name: &str, port: u16, cancel: &CancelToken) -> anyhow::Result<TcpStream> {
+    if cancel.is_cancelled() {
+        anyhow::bail!("connection cancelled");
+    }
+
+    let (tx, rx) = mpsc::channel();
+    let host = server_name.to_owned();
+    std::thread::Builder::new()
+        .name("connexia-rdp-connect".to_owned())
+        .spawn(move || {
+            let _ = tx.send(connect_first(&host, port, TCP_CONNECT_TIMEOUT));
+        })
+        .context("spawn RDP connect thread")?;
+
+    loop {
+        match rx.recv_timeout(CANCEL_POLL_INTERVAL) {
+            Ok(result) => return result,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if cancel.is_cancelled() {
+                    anyhow::bail!("connection cancelled");
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                anyhow::bail!("RDP connect thread stopped unexpectedly");
+            }
+        }
+    }
+}
+
+fn connect_first(host: &str, port: u16, timeout: Duration) -> anyhow::Result<TcpStream> {
+    let addresses = (host, port)
+        .to_socket_addrs()
+        .context("resolve server address")?;
+
+    let mut last_error = None;
+    for address in addresses {
+        match TcpStream::connect_timeout(&address, timeout) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => last_error = Some(error),
+        }
+    }
+
+    match last_error {
+        Some(error) => Err(anyhow::Error::new(error).context("TCP connect")),
+        None => Err(anyhow::anyhow!("no socket address found for {host}")),
+    }
 }
 
 fn connect_attempt(
@@ -1385,26 +1621,11 @@ fn connect_attempt(
     autologon: bool,
     domain_override: Option<&str>,
     clipboard_factory: Option<&(dyn ironrdp::cliprdr::backend::CliprdrBackendFactory + Send)>,
+    cancel: &CancelToken,
 ) -> Result<(ConnectionResult, ClientFramed, Vec<u8>, Option<RdpSecurity>), ConnectFailure> {
     let config = build_config(options, mode, autologon, domain_override);
 
-    let server_addr = (server_name, port)
-        .to_socket_addrs()
-        .map_err(|e| ConnectFailure::Other(anyhow::Error::new(e).context("resolve server address")))?
-        .next()
-        .ok_or_else(|| {
-            ConnectFailure::Other(anyhow::anyhow!("no socket address found for {server_name}"))
-        })?;
-
-    let tcp_stream = TcpStream::connect(server_addr)
-        .map_err(|e| ConnectFailure::Other(anyhow::Error::new(e).context("TCP connect")))?;
-    // The short read timeout is only meant for the interactive session loop.
-    // Applying it during the connection sequence aborts `connect_finalize`
-    // whenever a server response takes longer than the timeout, so use a
-    // generous deadline while connecting and switch afterwards.
-    tcp_stream
-        .set_read_timeout(Some(Duration::from_secs(30)))
-        .map_err(|e| ConnectFailure::Other(anyhow::Error::new(e).context("set read timeout")))?;
+    let tcp_stream = connect_tcp(server_name, port, cancel).map_err(ConnectFailure::Other)?;
     tcp_stream
         .set_nodelay(true)
         .map_err(|e| ConnectFailure::Other(anyhow::Error::new(e).context("set nodelay")))?;
@@ -1413,7 +1634,14 @@ fn connect_attempt(
         .local_addr()
         .map_err(|e| ConnectFailure::Other(anyhow::Error::new(e).context("local address")))?;
 
-    let mut framed = ironrdp_blocking::Framed::new(tcp_stream);
+    // The short read timeout is only meant for the interactive session loop.
+    // Applying it during the connection sequence aborts `connect_finalize`
+    // whenever a server response takes longer than the timeout, so use a
+    // generous deadline while connecting and switch afterwards.
+    let transport = Transport::handshaking(tcp_stream, cancel.clone())
+        .map_err(|e| ConnectFailure::Other(anyhow::Error::new(e).context("set read timeout")))?;
+
+    let mut framed = ironrdp_blocking::Framed::new(transport);
     let mut connector = ClientConnector::new(config, client_addr);
 
     if let Some(factory) = clipboard_factory {
@@ -1429,7 +1657,7 @@ fn connect_attempt(
                 connector::ConnectorErrorKind::Negotiation(failure) => {
                     ConnectFailure::Negotiation(failure.code())
                 }
-                _ => ConnectFailure::Other(describe_connect_error(error)),
+                _ => ConnectFailure::Initiation(describe_connect_error(error)),
             });
         }
     };
@@ -1472,9 +1700,10 @@ fn connect_attempt(
     // Connection sequence is done: make reads non-blocking for the session
     // loop, which polls input and drains server updates on a short timeout.
     upgraded_framed
-        .get_inner()
+        .get_inner_mut()
         .0
-        .set_read_timeout(Some(Duration::from_millis(8)))
+        .transport_mut()
+        .finish_handshake(Duration::from_millis(8))
         .map_err(|e| {
             ConnectFailure::Other(anyhow::Error::new(e).context("set session read timeout"))
         })?;
@@ -1483,13 +1712,9 @@ fn connect_attempt(
 }
 
 fn tls_upgrade(
-    stream: TcpStream,
+    stream: Transport,
     server_name: String,
-) -> anyhow::Result<(
-    tokio_rustls::rustls::StreamOwned<tokio_rustls::rustls::ClientConnection, TcpStream>,
-    Vec<u8>,
-    Vec<u8>,
-)> {
+) -> anyhow::Result<(TlsStream, Vec<u8>, Vec<u8>)> {
     let mut config = tokio_rustls::rustls::client::ClientConfig::builder()
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(danger::NoCertificateVerification))
@@ -1593,5 +1818,96 @@ mod danger {
                 SignatureScheme::ED448,
             ]
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(left: u16, top: u16, right: u16, bottom: u16) -> InclusiveRectangle {
+        InclusiveRectangle {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    #[test]
+    fn clip_rect_rejects_empty_framebuffer_and_offscreen_rects() {
+        assert!(clip_rect(&rect(0, 0, 0, 0), 0, 0).is_none());
+        assert!(clip_rect(&rect(0, 0, 5, 5), 10, 0).is_none());
+        assert!(clip_rect(&rect(10, 0, 12, 3), 10, 10).is_none());
+        assert!(clip_rect(&rect(5, 0, 2, 3), 10, 10).is_none());
+    }
+
+    #[test]
+    fn clip_rect_limits_to_framebuffer() {
+        let clipped = clip_rect(&rect(2, 3, 500, 600), 10, 8).unwrap();
+        assert_eq!(
+            (clipped.left, clipped.top, clipped.right, clipped.bottom),
+            (2, 3, 9, 7)
+        );
+    }
+
+    #[test]
+    fn pack_rect_copies_rows_and_never_reads_out_of_bounds() {
+        // 3x2 framebuffer with one byte per pixel.
+        let data = [1, 2, 3, 4, 5, 6];
+        assert_eq!(
+            pack_rect(&data, 3, 1, &rect(1, 0, 2, 1)).unwrap(),
+            vec![2, 3, 5, 6]
+        );
+        assert!(pack_rect(&data, 3, 1, &rect(1, 1, 2, 2)).is_none());
+    }
+
+    #[test]
+    fn cancelled_connect_returns_without_waiting_for_the_timeout() {
+        let cancel = CancelToken::default();
+        let canceller = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            canceller.cancel();
+        });
+
+        let started = Instant::now();
+        // 192.0.2.0/24 is reserved for documentation and never answers.
+        assert!(connect_tcp("192.0.2.1", 3389, &cancel).is_err());
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn cancel_interrupts_a_blocked_handshake_read() {
+        use std::io::Read as _;
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let _peer = listener.accept().unwrap();
+
+        let cancel = CancelToken::default();
+        let mut stream = Transport::handshaking(stream, cancel.clone()).unwrap();
+        let canceller = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            canceller.cancel();
+        });
+
+        let started = Instant::now();
+        assert!(stream.read(&mut [0u8; 1]).is_err());
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn registry_lock_survives_a_poisoned_mutex() {
+        let mutex = Arc::new(Mutex::new(1));
+        let poisoner = mutex.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoner.lock().unwrap();
+            panic!("poison");
+        })
+        .join();
+        assert!(mutex.is_poisoned());
+        assert_eq!(*lock_ignoring_poison(&mutex), 1);
     }
 }
