@@ -249,8 +249,14 @@ impl ServerPublicKey {
         let exponent_bytes = &cert[32..36];
         let modulus_bytes = &cert[36..modulus_end];
 
+        // A zero modulus would make the RSA operation divide by zero.
+        let modulus = BigUint::from_bytes_le(modulus_bytes);
+        if modulus.bits() == 0 {
+            bail!("server public key has a zero modulus");
+        }
+
         Ok(Self {
-            modulus: BigUint::from_bytes_le(modulus_bytes),
+            modulus,
             exponent: BigUint::from_bytes_le(exponent_bytes),
             modulus_len,
         })
