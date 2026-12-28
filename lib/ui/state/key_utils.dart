@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:dartssh2/dartssh2.dart';
+import 'package:path/path.dart' as p;
 
 Future<String?> computeKeyFingerprint(String pemText) async {
   try {
@@ -69,10 +70,24 @@ class GeneratedKey {
 }
 
 String? _findSshKeygen() {
-  const candidates = [
-    r'C:\Windows\System32\OpenSSH\ssh-keygen.exe',
-    r'C:\Program Files\OpenSSH\bin\ssh-keygen.exe',
-    r'C:\Program Files (x86)\OpenSSH\bin\ssh-keygen.exe',
+  final candidates = [
+    if (Platform.isWindows) ...const [
+      r'C:\Windows\System32\OpenSSH\ssh-keygen.exe',
+      r'C:\Program Files\OpenSSH\bin\ssh-keygen.exe',
+      r'C:\Program Files (x86)\OpenSSH\bin\ssh-keygen.exe',
+    ] else ...const [
+      // Homebrew first: the version bundled with macOS lacks newer key types.
+      '/opt/homebrew/bin/ssh-keygen',
+      '/usr/local/bin/ssh-keygen',
+      '/usr/bin/ssh-keygen',
+    ],
+    // Anywhere else on the PATH. Apps started from the macOS Finder only get a
+    // minimal one, so it cannot be relied on alone.
+    for (final dir in (Platform.environment['PATH'] ?? '').split(
+      Platform.isWindows ? ';' : ':',
+    ))
+      if (dir.isNotEmpty)
+        p.join(dir, Platform.isWindows ? 'ssh-keygen.exe' : 'ssh-keygen'),
   ];
   for (final path in candidates) {
     if (File(path).existsSync()) return path;
@@ -91,7 +106,8 @@ Future<GeneratedKey> generateSshKey({
   final sshKeygen = _findSshKeygen();
   if (sshKeygen == null) {
     throw GenKeyException(
-      'OpenSSH is not installed. Install the Windows OpenSSH client to '
+      'OpenSSH is not installed. Install the '
+      '${Platform.isWindows ? 'Windows OpenSSH' : 'OpenSSH'} client to '
       'generate keys, or import a key instead.',
     );
   }
