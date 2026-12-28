@@ -24,6 +24,14 @@ const excludedSettingKeys = {
   'updateLastCheckAt',
 };
 
+/// Per-workspace sync state is device-local as well. On another device, which
+/// has the baseline but not the rows, every row would look deleted.
+bool isDeviceLocalSetting(String key) =>
+    excludedSettingKeys.contains(key) ||
+    key.startsWith('syncBaseSnapshot.') ||
+    key.startsWith('syncBaseRevision.') ||
+    key.startsWith('syncBaseFormat.');
+
 const Duration syncRetentionWindow = Duration(days: 3);
 
 /// Current snapshot format. Bumped when the payload gains fields that older
@@ -86,11 +94,9 @@ class SyncSnapshotData {
   DateTime get modifiedAt {
     DateTime? latest;
     void consider(Object? value) {
-      if (value is String) {
-        final parsed = DateTime.tryParse(value);
-        if (parsed != null && (latest == null || parsed.isAfter(latest!))) {
-          latest = parsed;
-        }
+      final date = _date(value);
+      if (date != null && (latest == null || date.isAfter(latest!))) {
+        latest = date;
       }
     }
 
@@ -119,6 +125,57 @@ class SyncSnapshotData {
       consider(tunnel['createdAt']);
     }
     return latest ?? DateTime.fromMillisecondsSinceEpoch(0);
+  }
+
+  SyncSnapshotData copyWith({
+    List<Map<String, dynamic>>? hosts,
+    List<Map<String, dynamic>>? groups,
+    List<Map<String, dynamic>>? identities,
+    List<Map<String, dynamic>>? snippets,
+    List<Map<String, dynamic>>? tunnels,
+  }) => SyncSnapshotData(
+    formatVersion: formatVersion,
+    hosts: hosts ?? this.hosts,
+    groups: groups ?? this.groups,
+    identities: identities ?? this.identities,
+    knownHosts: knownHosts,
+    snippets: snippets ?? this.snippets,
+    sessionLogs: sessionLogs,
+    themes: themes,
+    tunnels: tunnels ?? this.tunnels,
+    metrics: metrics,
+    settings: settings,
+  );
+
+  /// This snapshot without what is personal to each member of a workspace.
+  /// When a member last connected would otherwise count as an edit of the host,
+  /// and could win against a real one.
+  SyncSnapshotData withoutPersonalFields() => copyWith(
+    hosts: [
+      for (final host in hosts) {...host}..remove('lastConnected'),
+    ],
+  );
+
+  /// This snapshot without the workspace rows that [other] doesn't have.
+  SyncSnapshotData onlyRowsIn(SyncSnapshotData other) {
+    List<Map<String, dynamic>> keep(
+      List<Map<String, dynamic>> rows,
+      List<Map<String, dynamic>> others,
+    ) {
+      final ids = {for (final row in others) row['id']};
+      return [
+        for (final row in rows)
+          if (ids.contains(row['id'])) row,
+      ];
+    }
+
+    return copyWith(
+      hosts: keep(hosts, other.hosts),
+      groups: keep(groups, other.groups),
+      identities: keep(identities, other.identities),
+      snippets: keep(snippets, other.snippets),
+      tunnels: keep(tunnels, other.tunnels),
+    );
   }
 
   Map<String, dynamic> toJson() => {
@@ -151,13 +208,19 @@ class SyncSnapshotData {
       themes: list('themes'),
       tunnels: list('tunnels'),
       metrics: list('metrics'),
-      settings: Map<String, String>.from(json['settings'] as Map? ?? const {}),
+      // Snapshots from older versions can contain device-local settings.
+      settings: Map<String, String>.from(json['settings'] as Map? ?? const {})
+        ..removeWhere((key, _) => isDeviceLocalSetting(key)),
     );
   }
 }
 
-DateTime? _date(Object? value) =>
-    value is String ? DateTime.tryParse(value) : null;
+/// Rows are exported with dates as milliseconds, metrics with ISO strings.
+DateTime? _date(Object? value) => switch (value) {
+  num() => DateTime.fromMillisecondsSinceEpoch(value.toInt()),
+  String() => DateTime.tryParse(value),
+  _ => null,
+};
 
 int _int(Object? value, int fallback) =>
     value is int ? value : (value is num ? value.toInt() : fallback);
@@ -241,7 +304,7 @@ Future<SyncSnapshotData> exportSnapshot(AppDatabase db) async {
         .toList(),
     settings: {
       for (final entry in settings)
-        if (!excludedSettingKeys.contains(entry.key)) entry.key: entry.value,
+        if (!isDeviceLocalSetting(entry.key)) entry.key: entry.value,
     },
   );
 }
@@ -253,7 +316,7 @@ Future<SyncSnapshotData> exportWorkspaceSnapshot(
   return SyncSnapshotData(
     hosts: (await db.allHostsInScope(
       workspaceId,
-    )).map((h) => h.toJson()).toList(),
+    )).map((h) => h.toJson()..remove('lastConnected')).toList(),
     groups: (await db.allGroupsInScope(
       workspaceId,
     )).map((g) => g.toJson()).toList(),
@@ -294,7 +357,7 @@ Future<void> importSnapshot(AppDatabase db, SyncSnapshotData snapshot) async {
       _insertScoped(batch, db, snapshot, workspaceId: null);
       _insertUnscoped(batch, db, snapshot, metricIds: metricIds);
       for (final entry in preserved) {
-        if (excludedSettingKeys.contains(entry.key)) {
+        if (isDeviceLocalSetting(entry.key)) {
           batch.insert(
             db.settingsTable,
             SettingsTableCompanion(
@@ -352,6 +415,13 @@ SyncMergeResult mergeSnapshots({
   required SyncSnapshotData local,
   required SyncSnapshotData remote,
 }) {
+  if (remote.formatVersion > currentSyncFormatVersion) {
+    // Merging would drop the fields this version doesn't know.
+    throw StateError(
+      'This data was saved by a newer version of Connexia. Update the app to '
+      'sync it.',
+    );
+  }
   final deletions = <String, Set<String>>{};
   return SyncMergeResult(
     SyncSnapshotData(
@@ -641,8 +711,18 @@ Future<void> applyMergedWorkspaceSnapshot(
   }
 
   await db.transaction(() async {
+    final lastConnected = {
+      for (final host in await db.allHostsInScope(workspaceId))
+        host.id: host.lastConnected,
+    };
     await db.batch((batch) {
-      _insertScoped(batch, db, merged, workspaceId: workspaceId);
+      _insertScoped(
+        batch,
+        db,
+        merged,
+        workspaceId: workspaceId,
+        lastConnected: lastConnected,
+      );
     });
 
     await deleteIds(
@@ -678,6 +758,7 @@ void _insertScoped(
   AppDatabase db,
   SyncSnapshotData snapshot, {
   required String? workspaceId,
+  Map<String, DateTime?> lastConnected = const {},
 }) {
   for (final json in snapshot.hosts) {
     batch.insert(
@@ -696,7 +777,9 @@ void _insertScoped(
         color: drift.Value(json['color'] as int?),
         notes: drift.Value((json['notes'] ?? '') as String),
         favorite: drift.Value(_bool(json['favorite'], false)),
-        lastConnected: drift.Value(_date(json['lastConnected'])),
+        lastConnected: drift.Value(
+          _date(json['lastConnected']) ?? lastConnected[json['id']],
+        ),
         os: drift.Value(json['os'] as String?),
         protocol: drift.Value((json['protocol'] ?? 'ssh') as String),
         domain: drift.Value(json['domain'] as String?),
