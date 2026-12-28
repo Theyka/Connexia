@@ -51,6 +51,9 @@ app.*.map.json
 # Local dev notes; not part of the app.
 /terminal_connection_tabs_prompt.md
 
+# Design drafts and mockups; not part of the app.
+/design/
+
 # Android Studio will place build artifacts here
 /android/app/debug
 /android/app/profile
