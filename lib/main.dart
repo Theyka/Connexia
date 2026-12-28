@@ -9,26 +9,24 @@ import 'package:window_manager/window_manager.dart';
 import 'package:path/path.dart' as p;
 
 import 'app.dart';
+import 'core/debug_log.dart';
 import 'ui/state/providers.dart';
 import 'ui/state/rust_engine.dart';
 
-File get _errorLogFile =>
-    File(p.join(Directory.systemTemp.path, 'connexia_errors.log'));
-
 void _setupErrorLogging() {
-  final log = _errorLogFile;
-  final sink = log.openWrite(mode: FileMode.append);
-  var closed = false;
+  final log = CappedLogFile(
+    File(p.join(Directory.systemTemp.path, 'connexia_errors.log')),
+  );
 
+  // Runs inside the global error handlers, so nothing here may throw or leave
+  // an unhandled future behind: that would re-enter the handler endlessly.
   void write(String kind, String message) {
     final line =
         '[${DateTime.now().toIso8601String()}] $kind\n$message\n'
         '----------------------------------------\n';
     // ignore: avoid_print
     print(line.trim());
-    if (closed) return;
-    sink.write(line);
-    sink.flush();
+    log.appendSync(line);
   }
 
   FlutterError.onError = (details) {
@@ -40,28 +38,6 @@ void _setupErrorLogging() {
     write('PlatformDispatcher', '$error\n$stack');
     return false;
   };
-
-  Future<void> flush() async {
-    if (closed) return;
-    closed = true;
-    await sink.flush();
-    await sink.close();
-  }
-
-  WidgetsBinding.instance.addObserver(_AppLifecycleLogFlusher(flush));
-}
-
-class _AppLifecycleLogFlusher with WidgetsBindingObserver {
-  final Future<void> Function() flush;
-
-  _AppLifecycleLogFlusher(this.flush);
-
-  @override
-  Future<void> didChangeAppLifecycleState(AppLifecycleState state) async {
-    if (state == AppLifecycleState.detached) {
-      await flush();
-    }
-  }
 }
 
 Future<void> main() async {
