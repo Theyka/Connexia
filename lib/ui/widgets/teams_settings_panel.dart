@@ -5,6 +5,7 @@ import '../../core/sync/sync_api.dart';
 import '../../core/sync/sync_controller.dart';
 import '../../core/sync/team_controller.dart';
 import '../theme/app_colors.dart';
+import 'text_prompt_dialog.dart';
 
 class TeamsSettingsPanel extends ConsumerStatefulWidget {
   const TeamsSettingsPanel({super.key});
@@ -54,8 +55,9 @@ class _TeamsSettingsPanelState extends ConsumerState<TeamsSettingsPanel> {
         ),
         const SizedBox(height: 8),
         Text(
-          'Workspaces sync hosts, groups, keys and snippets across every member '
-          'of the team. The data is end-to-end encrypted: the server stores '
+          'Workspaces sync hosts, groups, keys, snippets and tunnels across '
+          'every member of the team, including their saved passwords. While a '
+          'workspace is active, everything you add is shared with it. The data is end-to-end encrypted: the server stores '
           'only ciphertext and metadata-only audit events (who did what, '
           'never the data content).',
           style: TextStyle(color: AppColors.textSecondary),
@@ -83,34 +85,15 @@ class _TeamsSettingsPanelState extends ConsumerState<TeamsSettingsPanel> {
   }
 
   Future<void> _showCreateDialog() async {
-    final name = await showDialog<String>(
-      context: context,
-      builder: (ctx) {
-        final controller = TextEditingController();
-        return AlertDialog(
-          title: const Text('New workspace'),
-          content: TextField(
-            controller: controller,
-            autofocus: true,
-            decoration: const InputDecoration(
-              labelText: 'Workspace name',
-              hintText: 'e.g. Production',
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-              child: const Text('Create'),
-            ),
-          ],
-        );
-      },
+    final input = await showTextPrompt(
+      context,
+      title: 'New workspace',
+      label: 'Workspace name',
+      hint: 'e.g. Production',
+      confirmLabel: 'Create',
     );
-    if (name == null || name.isEmpty) return;
+    final name = input?.trim();
+    if (name == null || name.isEmpty || !mounted) return;
     await ref.read(teamControllerProvider.notifier).createWorkspace(name);
   }
 }
@@ -437,34 +420,16 @@ class _WorkspaceDetailState extends ConsumerState<_WorkspaceDetail> {
   }
 
   Future<void> _showInviteDialog() async {
-    final email = await showDialog<String>(
-      context: context,
-      builder: (ctx) {
-        final controller = TextEditingController();
-        return AlertDialog(
-          title: const Text('Invite member'),
-          content: TextField(
-            controller: controller,
-            autofocus: true,
-            decoration: const InputDecoration(
-              labelText: 'Email',
-              hintText: 'teammate@example.com',
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-              child: const Text('Next'),
-            ),
-          ],
-        );
-      },
+    final input = await showTextPrompt(
+      context,
+      title: 'Invite member',
+      label: 'Email',
+      hint: 'teammate@example.com',
+      confirmLabel: 'Next',
+      keyboardType: TextInputType.emailAddress,
     );
-    if (email == null || email.isEmpty) return;
+    final email = input?.trim();
+    if (email == null || email.isEmpty || !mounted) return;
     final notifier = ref.read(teamControllerProvider.notifier);
     final invite = await notifier.invite(widget.workspaceId, email);
     if (invite == null) return;
