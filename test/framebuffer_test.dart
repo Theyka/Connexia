@@ -45,4 +45,23 @@ void main() {
     expect(fb.pixels.length, 4 * 4 * 4);
     expect(fb.pixels.every((byte) => byte == 0), isTrue);
   });
+
+  test('rectangles reaching past the edges are clipped', () {
+    Uint8List rect(int w, int h) =>
+        Uint8List.fromList(List.filled(w * h * 4, 7));
+    List<int> painted(Framebuffer fb) => [
+      for (var i = 0; i < fb.width * fb.height; i++)
+        if (fb.pixels[i * 4] == 7) i,
+    ];
+
+    // Past the right edge must not wrap onto the next row.
+    final right = Framebuffer(3, 3)..apply(2, 0, 2, 2, rect(2, 2));
+    expect(painted(right), [2, 5]);
+    final corner = Framebuffer(3, 3)..apply(-1, -1, 2, 2, rect(2, 2));
+    expect(painted(corner), [0]);
+    final outside = Framebuffer(3, 3)..apply(5, 5, 2, 2, rect(2, 2));
+    expect(painted(outside), isEmpty);
+    expect(right.copyRegion(2, 1, 2, 1), [7, 7, 7, 7, 0, 0, 0, 0]);
+    expect(right.copyRegion(-9, -9, 1, 1), [0, 0, 0, 0]);
+  });
 }
