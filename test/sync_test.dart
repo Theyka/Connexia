@@ -1,6 +1,7 @@
 import 'package:connexia/core/db/database.dart';
 import 'package:connexia/core/sync/snapshot.dart';
 import 'package:connexia/core/sync/sync_crypto.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -100,6 +101,40 @@ void main() {
       );
       expect(data.modifiedAt, DateTime(2026, 8, 5));
       expect(data.isEmpty, isFalse);
+    });
+
+    test('dates survive the trip to another device', () async {
+      final a = AppDatabase.forTesting(NativeDatabase.memory());
+      final b = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(a.close);
+      addTearDown(b.close);
+      final date = DateTime(2025, 1, 2, 3, 4, 5);
+      await a.upsertSnippet(
+        SnippetsCompanion.insert(
+          id: 's',
+          title: 't',
+          command: 'c',
+          createdAt: Value(date),
+          updatedAt: Value(date),
+        ),
+      );
+      await a.upsertHost(
+        HostsCompanion.insert(
+          id: 'h',
+          name: 'n',
+          address: 'x',
+          username: 'u',
+          lastConnected: Value(date),
+        ),
+      );
+      final sent = SyncPayload.decode(
+        buildPayload(await exportSnapshot(a)).encode(),
+      ).data;
+      await applyMergedSnapshot(b, sent);
+      expect((await b.findHostById('h'))!.lastConnected, date);
+      expect((await b.allSnippets()).single.createdAt, date);
+      // Otherwise the devices would keep sending each other "changes".
+      expect(snapshotsEqual(sent, await exportSnapshot(b)), isTrue);
     });
 
     test('setting exclusion list never leaks device-local keys', () {
