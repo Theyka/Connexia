@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/db/database.dart';
 import '../../core/host_protocol.dart';
+import '../../core/sync/team_controller.dart';
 import '../state/providers.dart';
 import '../theme/app_colors.dart';
 import 'select_field.dart';
@@ -43,10 +44,16 @@ class _TunnelDetailsPanelState extends ConsumerState<TunnelDetailsPanel> {
   late final TextEditingController _notes;
   int? _color;
 
+  /// The workspace the tunnel is in, or will be created in.
+  String? _workspaceId;
+
   @override
   void initState() {
     super.initState();
     final t = widget.tunnel;
+    _workspaceId = t != null
+        ? t.workspaceId
+        : ref.read(activeWorkspaceIdProvider);
     _name = TextEditingController(text: t?.name ?? '');
     _bindAddress = TextEditingController(text: t?.bindAddress ?? '127.0.0.1');
     _bindPort = TextEditingController(text: t?.bindPort?.toString() ?? '');
@@ -126,6 +133,7 @@ class _TunnelDetailsPanelState extends ConsumerState<TunnelDetailsPanel> {
         .upsertTunnel(
           TunnelsCompanion(
             id: drift.Value(widget.tunnel?.id ?? const Uuid().v4()),
+            workspaceId: drift.Value(_workspaceId),
             name: drift.Value(name),
             hostId: drift.Value(_hostId),
             type: drift.Value(_type),
@@ -154,14 +162,14 @@ class _TunnelDetailsPanelState extends ConsumerState<TunnelDetailsPanel> {
   Future<List<Host>> _loadHosts() async {
     final db = ref.read(appDatabaseProvider);
     // Tunnels require a shell/forwarding channel, so only SSH hosts qualify.
-    return (await db.allHosts())
+    return (await db.allHostsInScope(_workspaceId))
         .where((h) => HostProtocol.fromId(h.protocol) == HostProtocol.ssh)
         .toList();
   }
 
   Future<List<Identity>> _loadIdentities() async {
     final db = ref.read(appDatabaseProvider);
-    return db.allIdentities();
+    return db.allIdentitiesInScope(_workspaceId);
   }
 
   @override
@@ -371,9 +379,11 @@ class _TunnelDetailsPanelState extends ConsumerState<TunnelDetailsPanel> {
                     const SizedBox(height: 10),
                     TextFormField(
                       controller: _targetHost,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: 'Target host',
-                        helperText: 'Hostname or IP on the remote side.',
+                        helperText: _type == 'remote'
+                            ? 'Hostname or IP as seen from this device.'
+                            : 'Hostname or IP on the remote side.',
                       ),
                     ),
                     const SizedBox(height: 10),
