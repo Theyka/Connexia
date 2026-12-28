@@ -67,12 +67,17 @@ class UpdateController extends Notifier<UpdateState> {
   static const _skippedKey = 'updateSkippedVersion';
   static const _lastCheckKey = 'updateLastCheckAt';
 
-  final UpdateService _service = UpdateService();
+  late UpdateService _service;
 
   AppDatabase get _db => ref.read(appDatabaseProvider);
 
   @override
-  UpdateState build() => const UpdateState();
+  UpdateState build() {
+    final service = UpdateService();
+    ref.onDispose(service.close);
+    _service = service;
+    return const UpdateState();
+  }
 
   /// The running platform key used to pick a release asset.
   static String get platformName {
