@@ -117,6 +117,10 @@ class SyncController extends Notifier<SyncState> {
 
   @override
   SyncState build() {
+    ref.onDispose(() {
+      _pushTimer?.cancel();
+      _syncTimer?.cancel();
+    });
     _loadSession();
     ref.listen(hostsProvider, (_, _) => _onLocalDataChange());
     ref.listen(groupsProvider, (_, _) => _onLocalDataChange());
@@ -465,56 +469,66 @@ class SyncController extends Notifier<SyncState> {
     final localKey = await _vault.exportKey();
     if (localKey == remoteKey) return;
 
+    final remoteBytes = base64Decode(remoteKey);
+    final localBytes = localKey == null ? null : base64Decode(localKey);
+
+    // Works on the raw keys so the vault's stored key is only replaced once
+    // everything has been migrated.
     Future<String?> reencrypt(String? blob) async {
       if (blob == null || blob.isEmpty) return blob;
-      await _vault.adoptKey(remoteKey);
       try {
-        await _vault.decrypt(blob);
+        await Vault.decryptWith(remoteBytes, blob);
         return blob;
       } catch (_) {}
-      if (localKey == null) return blob;
-      await _vault.adoptKey(localKey);
-      String clear;
+      if (localBytes == null) return blob;
+      final String clear;
       try {
-        clear = await _vault.decrypt(blob);
+        clear = await Vault.decryptWith(localBytes, blob);
       } catch (_) {
-        await _vault.adoptKey(remoteKey);
         return blob;
       }
-      await _vault.adoptKey(remoteKey);
-      return _vault.encrypt(clear);
+      return Vault.encryptWith(remoteBytes, clear);
     }
 
-    for (final host in await _db.allHosts()) {
-      final blob = await reencrypt(host.encryptedPassword);
-      if (blob != host.encryptedPassword) {
-        await _db.upsertHost(
-          HostsCompanion(id: Value(host.id), encryptedPassword: Value(blob)),
+    // Plain updates: these companions lack required columns, which an upsert
+    // would reject. All or nothing, so a failure leaves the old key usable.
+    await _db.transaction(() async {
+      for (final host in await _db.select(_db.hosts).get()) {
+        final blob = await reencrypt(host.encryptedPassword);
+        if (blob == host.encryptedPassword) continue;
+        await (_db.update(_db.hosts)..where((t) => t.id.equals(host.id))).write(
+          HostsCompanion(encryptedPassword: Value(blob)),
         );
       }
-    }
-    for (final group in await _db.allGroups()) {
-      final blob = await reencrypt(group.encryptedPassword);
-      if (blob != group.encryptedPassword) {
-        await _db.upsertGroup(
-          GroupsCompanion(id: Value(group.id), encryptedPassword: Value(blob)),
-        );
+      for (final group in await _db.allGroups()) {
+        final blob = await reencrypt(group.encryptedPassword);
+        if (blob == group.encryptedPassword) continue;
+        await (_db.update(_db.groups)..where((t) => t.id.equals(group.id)))
+            .write(GroupsCompanion(encryptedPassword: Value(blob)));
       }
-    }
-    for (final identity in await _db.allIdentities()) {
-      final keyBlob = await reencrypt(identity.encryptedKeyPem);
-      final passBlob = await reencrypt(identity.encryptedPassphrase);
-      if (keyBlob != identity.encryptedKeyPem ||
-          passBlob != identity.encryptedPassphrase) {
-        await _db.upsertIdentity(
+      for (final tunnel in await _db.allTunnels()) {
+        final blob = await reencrypt(tunnel.encryptedPassword);
+        if (blob == tunnel.encryptedPassword) continue;
+        await (_db.update(_db.tunnels)..where((t) => t.id.equals(tunnel.id)))
+            .write(TunnelsCompanion(encryptedPassword: Value(blob)));
+      }
+      for (final identity in await _db.allIdentities()) {
+        final keyBlob = await reencrypt(identity.encryptedKeyPem);
+        final passBlob = await reencrypt(identity.encryptedPassphrase);
+        if (keyBlob == identity.encryptedKeyPem &&
+            passBlob == identity.encryptedPassphrase) {
+          continue;
+        }
+        await (_db.update(
+          _db.identities,
+        )..where((t) => t.id.equals(identity.id))).write(
           IdentitiesCompanion(
-            id: Value(identity.id),
             encryptedKeyPem: Value(keyBlob ?? ''),
             encryptedPassphrase: Value(passBlob),
           ),
         );
       }
-    }
+    });
     await _vault.adoptKey(remoteKey);
 
     final key = _key;
@@ -548,7 +562,7 @@ class SyncController extends Notifier<SyncState> {
     // Retry a few times when the server revision moves between our fetch and
     // push (409), re-merging against the fresh remote each time.
     for (var attempt = 0; attempt < 3; attempt++) {
-      final local = await exportSnapshot(_db);
+      var local = await exportSnapshot(_db);
       final localRev = await _getInt('syncRevision');
       final remote = await _api().fetchSnapshot();
       final base = await _loadBase();
@@ -596,6 +610,9 @@ class SyncController extends Notifier<SyncState> {
           ? SyncPayload.decode(await _decryptRemote(remote.blob!)).data
           : SyncSnapshotData.empty();
 
+      // Include edits made during the download, or applying the result would
+      // undo them.
+      local = await exportSnapshot(_db);
       final result = mergeSnapshots(
         base: base ?? SyncSnapshotData.empty(),
         local: local,
