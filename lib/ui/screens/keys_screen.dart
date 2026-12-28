@@ -13,6 +13,7 @@ import '../utils/context_menu.dart';
 import '../widgets/band_selection.dart';
 import '../widgets/key_details_panel.dart';
 import '../widgets/multi_select_bar.dart';
+import '../widgets/text_prompt_dialog.dart';
 
 enum _KeyPanelMode { none, manual, generate }
 
@@ -150,42 +151,21 @@ class _KeysScreenState extends ConsumerState<KeysScreen>
   }
 
   Future<void> _setPassphrase(Identity identity) async {
-    final controller = TextEditingController();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Set passphrase'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          obscureText: true,
-          decoration: const InputDecoration(labelText: 'Passphrase'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+    final passphrase = await showTextPrompt(
+      context,
+      title: 'Set passphrase',
+      label: 'Passphrase',
+      confirmLabel: 'Save',
+      obscure: true,
     );
-    if (confirmed == true) {
-      final vault = ref.read(vaultProvider);
-      final encrypted = await vault.encrypt(controller.text);
-      await ref
-          .read(appDatabaseProvider)
-          .upsertIdentity(
-            IdentitiesCompanion(
-              id: drift.Value(identity.id),
-              encryptedPassphrase: drift.Value(encrypted),
-            ),
-          );
-      controller.dispose();
-    }
+    if (passphrase == null || !mounted) return;
+    final db = ref.read(appDatabaseProvider);
+    final encrypted = await ref.read(vaultProvider).encrypt(passphrase);
+    // An upsert would reject the companion for lacking the required columns.
+    await (db.update(db.identities)..where((t) => t.id.equals(identity.id)))
+        .write(
+          IdentitiesCompanion(encryptedPassphrase: drift.Value(encrypted)),
+        );
   }
 
   Future<void> _delete(Identity identity) async {
