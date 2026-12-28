@@ -132,17 +132,55 @@ class MetricsController extends ChangeNotifier {
   bool cardsPending(String hostId) => _cardsPending.contains(hostId);
   bool needsCredentials(String hostId) => _needsCredentials.contains(hostId);
 
+  void _notify() {
+    if (!_disposed) _onChanged();
+  }
+
+  bool _isWatched(String hostId) => !_disposed && _watchlist.contains(hostId);
+
+  /// Applies [update] unless the host was unwatched (or the controller
+  /// disposed) while the caller was awaiting something.
+  void _update(
+    String hostId,
+    HostMetricsState Function(HostMetricsState state) update,
+  ) {
+    if (!_isWatched(hostId)) return;
+    _states[hostId] = update(stateOf(hostId));
+    _notify();
+  }
+
+  void _fail(String hostId, String error) => _update(
+    hostId,
+    (state) => state.copyWith(pollState: HostPollState.error, error: error),
+  );
+
+  static void _dropClient(_HostConn? conn) {
+    final client = conn?.client;
+    conn?.client = null;
+    client?.close();
+  }
+
+  /// Releases everything held for a host that is no longer watched.
+  void _forget(String hostId) {
+    _dropClient(_conns.remove(hostId));
+    _states.remove(hostId);
+    _servicesStates.remove(hostId);
+    _cronStates.remove(hostId);
+    _cardsPending.remove(hostId);
+    _needsCredentials.remove(hostId);
+  }
+
   Future<void> _load() async {
     final raw = await db.getSetting('metricsWatchlist');
-    _applyWatchlistRaw(raw);
     if (_disposed) return;
+    _applyWatchlistRaw(raw);
     if (_watchlist.isNotEmpty) {
       selectedHostId ??= _watchlist.first;
       _cardsPending.add(selectedHostId!);
       _startTimers();
       unawaited(pollAll());
     }
-    _onChanged();
+    _notify();
   }
 
   Future<void> refreshWatchlistFromSettings() async {
@@ -154,13 +192,17 @@ class MetricsController extends ChangeNotifier {
         !before.any((id) => !_watchlist.contains(id))) {
       return;
     }
-    if (_watchlist.isNotEmpty) {
+    before.where((id) => !_watchlist.contains(id)).forEach(_forget);
+    if (!_watchlist.contains(selectedHostId)) selectedHostId = null;
+    if (_watchlist.isEmpty) {
+      _stopTimers();
+    } else {
       selectedHostId ??= _watchlist.first;
       _cardsPending.add(selectedHostId!);
       _startTimers();
       unawaited(pollAll());
     }
-    _onChanged();
+    _notify();
   }
 
   void _applyWatchlistRaw(String? raw) {
@@ -178,13 +220,8 @@ class MetricsController extends ChangeNotifier {
       if (selectedHostId == hostId) {
         selectedHostId = _watchlist.isNotEmpty ? _watchlist.first : null;
       }
-      final conn = _conns.remove(hostId);
-      conn?.client?.close();
-      _states.remove(hostId);
-      _servicesStates.remove(hostId);
-      _cronStates.remove(hostId);
-      _cardsPending.remove(hostId);
-      _needsCredentials.remove(hostId);
+      _forget(hostId);
+      if (_watchlist.isEmpty) _stopTimers();
     } else {
       _watchlist.add(hostId);
       selectedHostId = hostId;
@@ -193,24 +230,22 @@ class MetricsController extends ChangeNotifier {
       unawaited(poll(_watchlist.last));
     }
     await _persistWatchlist();
-    _onChanged();
+    _notify();
   }
 
   Future<void> select(String hostId) async {
     selectedHostId = hostId;
     _cardsPending.add(hostId);
-    _onChanged();
+    _notify();
     unawaited(poll(hostId));
   }
 
   void provideCredentials(String hostId, String username, String password) {
     _typedCredentials[hostId] = (username: username, password: password);
     _needsCredentials.remove(hostId);
-    final conn = _conns[hostId];
-    conn?.client?.close();
-    conn?.client = null;
+    _dropClient(_conns[hostId]);
     _cardsPending.add(hostId);
-    _onChanged();
+    _notify();
     unawaited(poll(hostId));
   }
 
@@ -228,6 +263,13 @@ class MetricsController extends ChangeNotifier {
     );
   }
 
+  void _stopTimers() {
+    _liveTimer?.cancel();
+    _liveTimer = null;
+    _bgTimer?.cancel();
+    _bgTimer = null;
+  }
+
   Future<void> pollAll({String? skip}) async {
     if (_watchlist.isEmpty) return;
     for (final id in List<String>.from(_watchlist)) {
@@ -241,7 +283,7 @@ class MetricsController extends ChangeNotifier {
     if (running != null) return running;
     final future = _poll(hostId).whenComplete(() {
       _polling.remove(hostId);
-      if (!_disposed) _onChanged();
+      _notify();
     });
     _polling[hostId] = future;
     return future;
@@ -250,7 +292,7 @@ class MetricsController extends ChangeNotifier {
   Future<void> _poll(String hostId) async {
     try {
       final host = await db.findHostById(hostId);
-      if (host == null || !_watchlist.contains(hostId)) return;
+      if (host == null || !_isWatched(hostId)) return;
       if (_needsCredentials.contains(hostId)) return;
 
       final existing = _states[hostId];
@@ -258,11 +300,12 @@ class MetricsController extends ChangeNotifier {
         _states[hostId] = (existing ?? const HostMetricsState()).copyWith(
           pollState: HostPollState.connecting,
         );
-        _onChanged();
+        _notify();
       }
 
       final typed = _typedCredentials[hostId];
       final creds = await resolveHostCredentials(db, vault, host);
+      if (!_isWatched(hostId)) return;
 
       var username = '';
       String? password;
@@ -277,30 +320,18 @@ class MetricsController extends ChangeNotifier {
       if (!hostReady && typed == null) {
         if (creds.username.isEmpty) {
           _needsCredentials.add(hostId);
-          _states[hostId] = _states[hostId]!.copyWith(
-            pollState: HostPollState.error,
-            error: 'No saved sign-in for this host',
-          );
-          _onChanged();
+          _fail(hostId, 'No saved sign-in for this host');
           return;
         }
         if (isKey && creds.keyId == null) {
           _needsCredentials.add(hostId);
-          _states[hostId] = _states[hostId]!.copyWith(
-            pollState: HostPollState.error,
-            error: 'This host has no identity configured',
-          );
-          _onChanged();
+          _fail(hostId, 'This host has no identity configured');
           return;
         }
         if (isKey) {
           final identity = await db.findIdentityById(creds.keyId!);
           if (identity == null) {
-            _states[hostId] = _states[hostId]!.copyWith(
-              pollState: HostPollState.error,
-              error: 'Identity not found',
-            );
-            _onChanged();
+            _fail(hostId, 'Identity not found');
             return;
           }
           try {
@@ -311,29 +342,17 @@ class MetricsController extends ChangeNotifier {
               );
             }
           } catch (e) {
-            _states[hostId] = _states[hostId]!.copyWith(
-              pollState: HostPollState.error,
-              error: 'Vault error: $e',
-            );
-            _onChanged();
+            _fail(hostId, 'Vault error: $e');
             return;
           }
           username = creds.username;
         } else if (creds.decryptFailed) {
           _needsCredentials.add(hostId);
-          _states[hostId] = _states[hostId]!.copyWith(
-            pollState: HostPollState.error,
-            error: 'Cannot read the saved password (vault error)',
-          );
-          _onChanged();
+          _fail(hostId, 'Cannot read the saved password (vault error)');
           return;
         } else {
           _needsCredentials.add(hostId);
-          _states[hostId] = _states[hostId]!.copyWith(
-            pollState: HostPollState.error,
-            error: 'No saved password for this host',
-          );
-          _onChanged();
+          _fail(hostId, 'No saved password for this host');
           return;
         }
       } else if (hostReady) {
@@ -342,11 +361,7 @@ class MetricsController extends ChangeNotifier {
         if (isKey) {
           final identity = await db.findIdentityById(creds.keyId!);
           if (identity == null) {
-            _states[hostId] = _states[hostId]!.copyWith(
-              pollState: HostPollState.error,
-              error: 'Identity not found',
-            );
-            _onChanged();
+            _fail(hostId, 'Identity not found');
             return;
           }
           try {
@@ -357,11 +372,7 @@ class MetricsController extends ChangeNotifier {
               );
             }
           } catch (e) {
-            _states[hostId] = _states[hostId]!.copyWith(
-              pollState: HostPollState.error,
-              error: 'Vault error: $e',
-            );
-            _onChanged();
+            _fail(hostId, 'Vault error: $e');
             return;
           }
           password = null;
@@ -386,16 +397,12 @@ class MetricsController extends ChangeNotifier {
           keyPassphrase: keyPassphrase,
         );
       } catch (e) {
-        _states[hostId] = _states[hostId]!.copyWith(
-          pollState: HostPollState.error,
-          error: _friendly(e),
-        );
-        conn.client = null;
-
+        _dropClient(conn);
+        if (!_isWatched(hostId) || e is SshConnectCancelled) return;
         if (e is SSHAuthFailError) {
           _needsCredentials.add(hostId);
         }
-        _onChanged();
+        _fail(hostId, _friendly(e));
         return;
       }
 
@@ -404,13 +411,11 @@ class MetricsController extends ChangeNotifier {
         sample = await collectSample(client);
       } catch (_) {
         final reused = identical(client, conn.client);
-        conn.client = null;
+        client.close();
+        if (reused) conn.client = null;
+        if (!_isWatched(hostId)) return;
         if (!reused) {
-          _states[hostId] = _states[hostId]!.copyWith(
-            pollState: HostPollState.error,
-            error: 'Lost connection',
-          );
-          _onChanged();
+          _fail(hostId, 'Lost connection');
           return;
         }
         try {
@@ -424,27 +429,28 @@ class MetricsController extends ChangeNotifier {
           );
           sample = await collectSample(client);
         } catch (e) {
-          _states[hostId] = _states[hostId]!.copyWith(
-            pollState: HostPollState.error,
-            error: _friendly(e),
-          );
+          _dropClient(conn);
+          if (!_isWatched(hostId) || e is SshConnectCancelled) return;
           if (e is SSHAuthFailError) {
             _needsCredentials.add(hostId);
           }
-          _onChanged();
+          _fail(hostId, _friendly(e));
           return;
         }
       }
 
+      if (!_isWatched(hostId)) return;
       final sample2 = _finalizeRates(conn, sample);
-      _states[hostId] = _states[hostId]!.copyWith(
-        pollState: HostPollState.ok,
-        last: sample2,
-        clearError: true,
-        hostname: () => sample2.sysInfo?.hostname,
-        lastUpdated: sample2.ts,
+      _update(
+        hostId,
+        (state) => state.copyWith(
+          pollState: HostPollState.ok,
+          last: sample2,
+          clearError: true,
+          hostname: () => sample2.sysInfo?.hostname,
+          lastUpdated: sample2.ts,
+        ),
       );
-      _onChanged();
 
       final cardsGaveUp =
           _gaveUp(_servicesStates[hostId]) || _gaveUp(_cronStates[hostId]);
@@ -454,26 +460,10 @@ class MetricsController extends ChangeNotifier {
       }
       await _persist(host, sample2);
     } on TimeoutException {
-      _states[hostId] =
-          _states[hostId]?.copyWith(
-            pollState: HostPollState.error,
-            error: 'Timed out',
-          ) ??
-          const HostMetricsState(
-            pollState: HostPollState.error,
-            error: 'Timed out',
-          );
-      _onChanged();
+      _fail(hostId, 'Timed out');
     } catch (e) {
-      _states[hostId] =
-          _states[hostId]?.copyWith(
-            pollState: HostPollState.error,
-            error: _friendly(e),
-          ) ??
-          HostMetricsState(pollState: HostPollState.error, error: _friendly(e));
-      final conn = _conns[hostId];
-      conn?.client = null;
-      _onChanged();
+      _dropClient(_conns[hostId]);
+      _fail(hostId, _friendly(e));
     }
   }
 
@@ -628,6 +618,11 @@ class MetricsController extends ChangeNotifier {
           ),
         )
         .then((client) {
+          if (_disposed || !identical(_conns[conn.hostId], conn)) {
+            // Unwatched while connecting; nobody would ever close this client.
+            client.close();
+            throw const SshConnectCancelled();
+          }
           conn.client = client;
           conn.prevCpu = null;
           return client;
@@ -660,18 +655,10 @@ class MetricsController extends ChangeNotifier {
       );
       return true;
     }
-    _states[host.id] =
-        _states[host.id]?.copyWith(
-          pollState: HostPollState.error,
-          error:
-              'Host key not verified yet — connect once via a Terminal first',
-        ) ??
-        const HostMetricsState(
-          pollState: HostPollState.error,
-          error:
-              'Host key not verified yet — connect once via a Terminal first',
-        );
-    _onChanged();
+    _fail(
+      host.id,
+      'Host key not verified yet — connect once via a Terminal first',
+    );
     return false;
   }
 
@@ -685,29 +672,32 @@ class MetricsController extends ChangeNotifier {
       units: previousServices.units,
       unsupported: previousServices.unsupported,
     );
-    _onChanged();
+    _notify();
     final client = _conns[hostId]?.client;
     if (client == null) {
       await poll(hostId);
+      if (!_isWatched(hostId)) return;
     }
     final c = _conns[hostId]?.client;
     if (c == null) {
       _servicesStates[hostId] = const HostPoliciesState(
         error: 'Host is offline',
       );
-      _onChanged();
+      _notify();
       return;
     }
     try {
       final units = await listServiceUnits(c);
+      if (!_isWatched(hostId)) return;
       _servicesStates[hostId] = HostPoliciesState(
         units: units,
         unsupported: units.isEmpty,
       );
     } catch (e) {
+      if (!_isWatched(hostId)) return;
       _servicesStates[hostId] = HostPoliciesState(error: e.toString());
     }
-    _onChanged();
+    _notify();
   }
 
   Future<void> serviceAction(String hostId, String unit, String action) async {
@@ -721,6 +711,7 @@ class MetricsController extends ChangeNotifier {
         action,
         sudoPassword: conn.username == 'root' ? null : conn.password,
       );
+      if (!_isWatched(hostId)) return;
       if (err != null) {
         _servicesStates[hostId] = HostPoliciesState(
           units: servicesOf(hostId).units,
@@ -729,12 +720,13 @@ class MetricsController extends ChangeNotifier {
       }
       await loadServices(hostId);
     } catch (e) {
+      if (!_isWatched(hostId)) return;
       _servicesStates[hostId] = HostPoliciesState(
         units: servicesOf(hostId).units,
         error: e.toString(),
       );
     }
-    _onChanged();
+    _notify();
   }
 
   Future<void> loadCron(String hostId) async {
@@ -742,24 +734,27 @@ class MetricsController extends ChangeNotifier {
       loading: true,
       crontab: cronOf(hostId).crontab,
     );
-    _onChanged();
+    _notify();
     final c0 = _conns[hostId]?.client;
     if (c0 == null) {
       await poll(hostId);
+      if (!_isWatched(hostId)) return;
     }
     final c = _conns[hostId]?.client;
     if (c == null) {
       _cronStates[hostId] = const HostPoliciesState(error: 'Host is offline');
-      _onChanged();
+      _notify();
       return;
     }
     try {
       final body = await readCrontab(c);
+      if (!_isWatched(hostId)) return;
       _cronStates[hostId] = HostPoliciesState(crontab: body);
     } catch (e) {
+      if (!_isWatched(hostId)) return;
       _cronStates[hostId] = HostPoliciesState(error: e.toString());
     }
-    _onChanged();
+    _notify();
   }
 
   Future<String?> writeCron(String hostId, String newBody) async {
@@ -767,9 +762,9 @@ class MetricsController extends ChangeNotifier {
     if (c == null) return 'Host is offline';
     try {
       final err = await writeCrontab(c, newBody);
-      if (err == null) {
+      if (err == null && _isWatched(hostId)) {
         _cronStates[hostId] = HostPoliciesState(crontab: newBody);
-        _onChanged();
+        _notify();
       }
       return err;
     } catch (e) {
@@ -785,8 +780,7 @@ class MetricsController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _liveTimer?.cancel();
-    _bgTimer?.cancel();
+    _stopTimers();
     for (final c in _conns.values) {
       c.client?.close();
     }
