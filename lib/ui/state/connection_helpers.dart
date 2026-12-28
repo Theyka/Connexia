@@ -6,6 +6,7 @@ import '../../core/host_protocol.dart';
 import '../../core/ssh/host_credentials.dart';
 import '../../core/ssh/session_manager.dart';
 import '../theme/app_colors.dart';
+import '../widgets/text_prompt_dialog.dart';
 import 'nav.dart';
 import 'providers.dart';
 
@@ -216,22 +217,43 @@ Future<PromptResult?> promptCredentials(
   WidgetRef ref,
   Host host,
 ) async {
-  final usernameController = TextEditingController();
-  final passwordController = TextEditingController();
+  return showDialog<PromptResult>(
+    context: context,
+    builder: (context) => _CredentialsDialog(hostName: host.name),
+  );
+}
 
-  void submit(BuildContext dialogContext) {
-    final username = usernameController.text.trim();
-    if (username.isEmpty) return;
-    Navigator.of(
-      dialogContext,
-    ).pop(PromptResult(username, passwordController.text));
+class _CredentialsDialog extends StatefulWidget {
+  const _CredentialsDialog({required this.hostName});
+
+  final String hostName;
+
+  @override
+  State<_CredentialsDialog> createState() => _CredentialsDialogState();
+}
+
+class _CredentialsDialogState extends State<_CredentialsDialog> {
+  final _username = TextEditingController();
+  final _password = TextEditingController();
+
+  @override
+  void dispose() {
+    _username.dispose();
+    _password.dispose();
+    super.dispose();
   }
 
-  final result = await showDialog<PromptResult>(
-    context: context,
-    builder: (context) => AlertDialog(
+  void _submit() {
+    final username = _username.text.trim();
+    if (username.isEmpty) return;
+    Navigator.of(context).pop(PromptResult(username, _password.text));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
       icon: const Icon(Icons.lock_outline, color: AppColors.warning),
-      title: Text('Credentials for ${host.name}'),
+      title: Text('Credentials for ${widget.hostName}'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -244,16 +266,16 @@ Future<PromptResult?> promptCredentials(
           ),
           const SizedBox(height: 12),
           TextField(
-            controller: usernameController,
+            controller: _username,
             autofocus: true,
             decoration: const InputDecoration(labelText: 'Username'),
           ),
           const SizedBox(height: 10),
           TextField(
-            controller: passwordController,
+            controller: _password,
             obscureText: true,
             decoration: const InputDecoration(labelText: 'Password'),
-            onSubmitted: (_) => submit(context),
+            onSubmitted: (_) => _submit(),
           ),
         ],
       ),
@@ -262,53 +284,25 @@ Future<PromptResult?> promptCredentials(
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('Cancel'),
         ),
-        FilledButton(
-          onPressed: () => submit(context),
-          child: const Text('Connect'),
-        ),
+        FilledButton(onPressed: _submit, child: const Text('Connect')),
       ],
-    ),
-  );
-  return result;
+    );
+  }
 }
 
 Future<String?> promptSecret(
   BuildContext context, {
   required String title,
   required String label,
-}) async {
-  final controller = TextEditingController();
-
-  void submit(BuildContext dialogContext) {
-    if (controller.text.isEmpty) return;
-    Navigator.of(dialogContext).pop(controller.text);
-  }
-
-  return showDialog<String>(
-    context: context,
-    builder: (context) => AlertDialog(
-      icon: const Icon(Icons.lock_outline, color: AppColors.warning),
-      title: Text(title),
-      content: TextField(
-        controller: controller,
-        autofocus: true,
-        obscureText: true,
-        decoration: InputDecoration(labelText: label),
-        onSubmitted: (_) => submit(context),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () => submit(context),
-          child: const Text('Connect'),
-        ),
-      ],
-    ),
-  );
-}
+}) => showTextPrompt(
+  context,
+  title: title,
+  label: label,
+  confirmLabel: 'Connect',
+  icon: const Icon(Icons.lock_outline, color: AppColors.warning),
+  obscure: true,
+  requireText: true,
+);
 
 Future<void> quickConnect(WidgetRef ref, HostConnectionRequest request) async {
   ref.read(sessionManagerProvider).openSession(request);
