@@ -152,6 +152,7 @@ func HandleUsers(w http.ResponseWriter, r *http.Request) {
 		httpx.SendError(w, 401, "admin account required")
 		return
 	}
+	me := state.Auth(r)
 	state.St.Mu.RLock()
 	defer state.St.Mu.RUnlock()
 	users := []map[string]any{}
@@ -160,8 +161,12 @@ func HandleUsers(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		var blobBytes int64
+		var lastSync string
 		if b := state.St.Blobs[id]; b != nil && b.Blob != nil {
 			blobBytes = int64(base64.StdEncoding.DecodedLen(len(*b.Blob)))
+			if b.UpdatedAt != nil {
+				lastSync = *b.UpdatedAt
+			}
 		}
 		users = append(users, map[string]any{
 			"id":            id,
@@ -171,13 +176,18 @@ func HandleUsers(w http.ResponseWriter, r *http.Request) {
 			"totpEnabled":   u.TotpSecret != "",
 			"sessions":      len(u.Sessions),
 			"blobBytes":     blobBytes,
+			"lastSync":      lastSync,
 			"isAdmin":       u.IsAdmin,
 		})
 	}
 	sort.Slice(users, func(i, j int) bool {
 		return users[i]["createdAt"].(string) < users[j]["createdAt"].(string)
 	})
-	httpx.SendJSON(w, 200, map[string]any{"users": users})
+	httpx.SendJSON(w, 200, map[string]any{
+		"users":      users,
+		"me":         me,
+		"workspaces": len(state.St.Teams),
+	})
 }
 
 func isLastAdmin(id string) bool {

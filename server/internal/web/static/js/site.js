@@ -58,20 +58,6 @@ function storeSyncKey(password, userId) {
   document.querySelectorAll(".auth-out").forEach(function (el) { el.style.display = hasToken ? "none" : ""; });
   document.querySelectorAll(".auth-in").forEach(function (el) { el.style.display = hasToken ? "" : "none"; });
 
-  var showcase = document.querySelector(".showcase");
-  if (showcase) {
-    var tabs = showcase.querySelectorAll(".showcase-tabs button");
-    tabs.forEach(function (tab) {
-      tab.addEventListener("click", function () {
-        tabs.forEach(function (t) { t.classList.remove("on"); });
-        tab.classList.add("on");
-        showcase.querySelectorAll(".showcase-panel").forEach(function (p) {
-          p.classList.toggle("on", p.id === tab.dataset.panel);
-        });
-      });
-    });
-  }
-
   // ---------- Live server stats ----------
   var statsEls = {
     users: document.getElementById("s-users"),
@@ -147,6 +133,90 @@ function storeSyncKey(password, userId) {
     }
   }
 
+  // ---------- Accordions slide open and closed ----------
+  // <details> can't animate by itself, so the height is animated here. Without
+  // JavaScript they still open and close.
+  var calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+  document.querySelectorAll(".lp-accs").forEach(function (group) {
+    var items = Array.prototype.slice.call(group.querySelectorAll("details"));
+    function slide(item, open) {
+      if ((item.open && !item.classList.contains("closing")) === open) return;
+      var from = item.offsetHeight;
+      if (item.slide) item.slide.cancel();
+      item.open = true;
+      item.classList.toggle("closing", !open);
+      var line = item.offsetHeight - item.clientHeight;
+      var to = open ? item.offsetHeight : item.querySelector("summary").offsetHeight + line;
+      function done() {
+        item.slide = null;
+        item.style.overflow = "";
+        item.classList.remove("closing");
+        item.open = open;
+      }
+      if (calm.matches || !item.animate) return done();
+      item.style.overflow = "hidden";
+      item.slide = item.animate(
+        { height: [from + "px", to + "px"] },
+        { duration: 320, easing: "cubic-bezier(0.3, 0.7, 0.2, 1)" }
+      );
+      item.slide.onfinish = done;
+    }
+    items.forEach(function (item) {
+      // One open at a time is handled below, so both can animate.
+      item.removeAttribute("name");
+      item.querySelector("summary").addEventListener("click", function (e) {
+        e.preventDefault();
+        var open = !item.open || item.classList.contains("closing");
+        items.forEach(function (other) { slide(other, other === item && open); });
+      });
+    });
+  });
+
+  // ---------- Remote desktop tabs ----------
+  var rdTabs = Array.prototype.slice.call(document.querySelectorAll(".lp-rd-tabs [role=tab]"));
+  function showDesktop(tab) {
+    rdTabs.forEach(function (t) {
+      var on = t === tab;
+      t.setAttribute("aria-selected", String(on));
+      t.tabIndex = on ? 0 : -1;
+      document.getElementById(t.getAttribute("aria-controls")).classList.toggle("on", on);
+    });
+    document.dispatchEvent(new Event("desktopchange"));
+  }
+  rdTabs.forEach(function (tab, i) {
+    tab.addEventListener("click", function () { showDesktop(tab); });
+    tab.addEventListener("keydown", function (e) {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      var next = rdTabs[(i + (e.key === "ArrowRight" ? 1 : rdTabs.length - 1)) % rdTabs.length];
+      showDesktop(next);
+      next.focus();
+    });
+  });
+
+  // ---------- Port forwarding demo: the switch starts and stops the tunnel ----------
+  var tunSwitch = document.getElementById("tun-switch");
+  if (tunSwitch) {
+    var tun = tunSwitch.closest(".lp-tun");
+    var tunState = document.getElementById("tun-state");
+    var tunOut = document.getElementById("tun-out");
+    var tunTimer = 0;
+    var setTunnel = function (state, label, output) {
+      tun.dataset.state = state;
+      tunState.textContent = label;
+      tunOut.textContent = output;
+    };
+    tunSwitch.addEventListener("click", function () {
+      var on = tunSwitch.getAttribute("aria-checked") !== "true";
+      tunSwitch.setAttribute("aria-checked", String(on));
+      clearTimeout(tunTimer);
+      if (!on) return setTunnel("off", "Local forward, stopped", "Connection refused.");
+      setTunnel("wait", "Connecting to bastion…", "Waiting for the tunnel…");
+      tunTimer = setTimeout(function () {
+        setTunnel("on", "Local forward, running", "Connected to db-primary.");
+      }, 900);
+    });
+  }
+
   // ---------- Copy buttons on docs code blocks ----------
   document.querySelectorAll(".lp-pre").forEach(function (block) {
     var pre = block.querySelector("pre");
@@ -208,11 +278,10 @@ function storeSyncKey(password, userId) {
     }
   }
 
-  var authForm = document.getElementById("auth-form");
   var msg = document.getElementById("auth-msg");
   function showMsg(m, kind) {
     msg.className = "auth-msg " + (kind || "err");
-    msg.innerHTML = m;
+    msg.textContent = m;
   }
   window.showAuthMsg = showMsg;
 })();

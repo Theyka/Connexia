@@ -1,7 +1,9 @@
 {{/* Shared chrome for the marketing pages (home and docs). */}}
 
 {{define "landingHead"}}
-<meta name="theme-color" content="#0b0c10">
+<meta name="theme-color" content="#f3f5f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0c0f0e" media="(prefers-color-scheme: dark)">
+{{template "theme"}}
 <script>document.documentElement.classList.add("lp-js")</script>
 <link rel="stylesheet" href="/assets/css/site.css">
 <link rel="stylesheet" href="/assets/css/landing.css">
@@ -10,7 +12,7 @@
 
 {{define "header"}}
 <header class="lp-nav" id="nav">
-  <div class="lp-container lp-nav-inner">
+  <div class="lp-nav-inner">
     {{template "brand" .}}
 
     <nav class="lp-links" id="navlinks" aria-label="Main navigation">
@@ -29,6 +31,7 @@
       <a class="btn ghost auth-in" href="/dashboard" style="display:none">Dashboard</a>
       <a class="btn primary" href="/#downloads">Download</a>
     </div>
+    {{template "themeToggle"}}
 
     <button
       class="lp-menu-btn"
@@ -93,8 +96,8 @@
 
     <div class="lp-foot-bottom">
       <span>© <span id="year"></span> Connexia. Open source.</span>
-      <span>Served by {{.Name}}</span>
     </div>
   </div>
+  <div class="lp-wordmark" aria-hidden="true">Connexia</div>
 </footer>
 {{end}}

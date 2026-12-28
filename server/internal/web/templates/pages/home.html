@@ -5,7 +5,7 @@
   {{template "pageHead" .}}
   <meta
     name="description"
-    content="Connexia is a modern SSH client for Windows, macOS, Linux and Android. Organize hosts, open terminals, transfer files with SFTP, watch server metrics and sync everything with zero-knowledge encryption."
+    content="Connexia is a modern SSH client for Windows, macOS, Linux and Android. Organize hosts, open terminals, transfer files with SFTP, watch server metrics and sync everything, encrypted."
   >
   <meta property="og:type" content="website">
   <meta property="og:title" content="Connexia — Manage Every Server From One Place">
@@ -45,202 +45,150 @@
   <!-- ============ Hero ============ -->
   <section class="lp-hero">
     <div class="lp-container">
-      <h1>Manage every server <span class="lp-grad">from one place</span></h1>
-
+      <h1>Manage every server from one place</h1>
       <p class="lp-lead">
-        Connexia is a modern SSH client for Windows, macOS, Linux and Android.
-        Organize hosts, open terminals, move files, watch server health and keep it all in sync,
-        end-to-end encrypted.
+        Connexia is an SSH client for Windows, macOS, Linux and Android.
+        Open terminals, move files and watch server health, with everything synced and end-to-end encrypted.
       </p>
-
       <div class="lp-ctas">
-        <a class="btn primary lg" id="lp-dl-primary" href="/#downloads">
-          {{icon "download"}}
+        <a class="btn rim lg" id="lp-dl-primary" href="/#downloads">
           <span data-os-label>Download Connexia</span>
-        </a>
-        <a class="btn ghost lg" href="/docs">
-          {{icon "book"}}
-          Read the docs
+          {{icon "download"}}
         </a>
       </div>
+    </div>
 
-      <div class="lp-hero-note">
-        <span class="lp-platforms" aria-label="Available for Windows, macOS, Linux and Android">
-          {{icon "windows" "ico-fill"}}
-          {{icon "apple" "ico-fill"}}
-          {{icon "linux" "ico-fill"}}
-          {{icon "android" "ico-fill"}}
-        </span>
-        <span class="lp-sep"></span>
-        <span>Free &amp; open source</span>
-      </div>
-
-      <!-- Product shot: an app window plus two floating cards -->
-      <div class="lp-shot lp-reveal">
-        <div
-          class="lp-win"
-          role="img"
-          aria-label="The Connexia app showing host groups and hosts, with a terminal session and live server metrics"
-        >
-          <div class="lp-win-bar">
-            <span class="lp-dots"><i></i><i></i><i></i></span>
-            <span class="lp-win-title">Connexia</span>
-            <span class="lp-win-sync"><i></i>Synced just now</span>
-          </div>
-
-          <div class="lp-win-body">
-            <div class="lp-side">
-              <span class="on">{{icon "server"}}Hosts</span>
-              <span>{{icon "chart"}}Metrics</span>
-              <span>{{icon "key"}}Keys</span>
-              <span>{{icon "tunnel"}}Tunnels</span>
-              <span>{{icon "code"}}Snippets</span>
-              <span>{{icon "shield"}}Known hosts</span>
-              <span>{{icon "list"}}Logs</span>
-              <span>{{icon "users"}}Teams</span>
-              <span class="lp-side-foot">{{icon "settings"}}Settings</span>
-            </div>
-
-            <div class="lp-app">
-              <div class="lp-toolbar">
-                <div class="lp-search">
-                  {{icon "search"}}
-                  Search hosts, groups, addresses, tags…
-                </div>
-                <span class="lp-newbtn">
-                  {{icon "plus"}}
-                  <span>New host</span>
-                </span>
+    <div class="lp-stage">
+      <div class="lp-container">
+        <div class="lp-shot">
+          <div class="lp-win app-dark" role="img" aria-label="The Connexia app showing host groups and hosts">
+            <div class="lp-win-bar">Connexia <small><i class="lp-dot"></i>Synced just now</small></div>
+            <div class="lp-win-body">
+              <div class="lp-side">
+                <span class="on">{{icon "server"}}Hosts</span>
+                <span>{{icon "chart"}}Metrics</span>
+                <span>{{icon "key"}}Keys</span>
+                <span>{{icon "tunnel"}}Tunnels</span>
+                <span>{{icon "code"}}Snippets</span>
+                <span>{{icon "shield"}}Known hosts</span>
+                <span>{{icon "list"}}Logs</span>
+                <span>{{icon "users"}}Teams</span>
               </div>
-
-              <div class="lp-mini-label">Groups</div>
-              <div class="lp-groups">
-                <div class="lp-group">
-                  <span class="lp-gi" style="--c:#3ddc97">{{icon "folder"}}</span>
-                  <div>
-                    <b>Production</b>
-                    <small>12 hosts</small>
-                  </div>
+              <div class="lp-app">
+                <div class="lp-toolbar">
+                  <span class="lp-search">{{icon "search"}}Search hosts, groups, addresses, tags…</span>
+                  <span class="lp-newbtn">{{icon "plus"}}New host</span>
                 </div>
-                <div class="lp-group">
-                  <span class="lp-gi" style="--c:#5b9df7">{{icon "folder"}}</span>
-                  <div>
-                    <b>Staging</b>
-                    <small>5 hosts</small>
-                  </div>
+                <h6>Groups</h6>
+                <div class="lp-tiles">
+                <div class="lp-tile">
+                  <span class="lp-badge-ic" style="--c:#3ddc97">{{icon "folder"}}</span>
+                  <div><b>Production</b><small>12 hosts</small></div>
                 </div>
-                <div class="lp-group">
-                  <span class="lp-gi" style="--c:#f5b841">{{icon "folder"}}</span>
-                  <div>
-                    <b>Databases</b>
-                    <small>4 hosts</small>
-                  </div>
+                <div class="lp-tile">
+                  <span class="lp-badge-ic" style="--c:#5b9df7">{{icon "folder"}}</span>
+                  <div><b>Staging</b><small>5 hosts</small></div>
                 </div>
-              </div>
-
-              <div class="lp-mini-label">Hosts</div>
-              <div class="lp-hosts">
-                <div class="lp-host sel">
-                  <span class="lp-hi" style="--c:#3ddc97">W</span>
-                  <div class="lp-hb">
-                    <b>web-01</b>
-                    <small>deploy@10.0.1.21</small>
-                  </div>
-                  <i class="lp-st"></i>
+                <div class="lp-tile">
+                  <span class="lp-badge-ic" style="--c:#f5b841">{{icon "folder"}}</span>
+                  <div><b>Databases</b><small>4 hosts</small></div>
                 </div>
-                <div class="lp-host">
-                  <span class="lp-hi" style="--c:#3ddc97">A</span>
-                  <div class="lp-hb">
-                    <b>api-gateway</b>
-                    <small>deploy@10.0.1.10</small>
-                  </div>
-                  <i class="lp-st"></i>
                 </div>
-                <div class="lp-host">
-                  <span class="lp-hi" style="--c:#f5b841">D</span>
-                  <div class="lp-hb">
-                    <b>db-primary</b>
-                    <small>admin@10.0.2.5</small>
-                  </div>
-                  <i class="lp-st"></i>
+                <h6>Hosts</h6>
+                <div class="lp-tiles">
+                <div class="lp-tile sel">
+                  <span class="lp-badge-ic" style="--c:#3ddc97">W</span>
+                  <div><b>web-01</b><small>deploy@10.0.1.21</small></div>
+                  <i class="lp-dot"></i>
                 </div>
-                <div class="lp-host">
-                  <span class="lp-hi" style="--c:#5b9df7">S</span>
-                  <div class="lp-hb">
-                    <b>staging-api</b>
-                    <small>deploy@10.0.9.8</small>
-                  </div>
-                  <i class="lp-st off"></i>
+                <div class="lp-tile">
+                  <span class="lp-badge-ic" style="--c:#3ddc97">A</span>
+                  <div><b>api-gateway</b><small>deploy@10.0.1.10</small></div>
+                  <i class="lp-dot"></i>
                 </div>
-                <div class="lp-host">
-                  <span class="lp-hi" style="--c:#c792ea">F</span>
-                  <div class="lp-hb">
-                    <b>opnsense-fw</b>
-                    <small>root@10.0.0.1</small>
-                  </div>
-                  <i class="lp-st"></i>
+                <div class="lp-tile">
+                  <span class="lp-badge-ic" style="--c:#f5b841">D</span>
+                  <div><b>db-primary</b><small>admin@10.0.2.5</small></div>
+                  <i class="lp-dot"></i>
                 </div>
-                <div class="lp-host">
-                  <span class="lp-hi" style="--c:#f0645c">B</span>
-                  <div class="lp-hb">
-                    <b>backup-nas</b>
-                    <small>admin@10.0.3.40</small>
-                  </div>
-                  <i class="lp-st"></i>
+                <div class="lp-tile">
+                  <span class="lp-badge-ic" style="--c:#5b9df7">S</span>
+                  <div><b>staging-api</b><small>deploy@10.0.9.8</small></div>
+                  <i class="lp-dot off"></i>
+                </div>
+                <div class="lp-tile">
+                  <span class="lp-badge-ic" style="--c:#c792ea">F</span>
+                  <div><b>opnsense-fw</b><small>root@10.0.0.1</small></div>
+                  <i class="lp-dot"></i>
+                </div>
+                <div class="lp-tile">
+                  <span class="lp-badge-ic" style="--c:#f0645c">B</span>
+                  <div><b>backup-nas</b><small>admin@10.0.3.40</small></div>
+                  <i class="lp-dot"></i>
+                </div>
                 </div>
               </div>
             </div>
           </div>
         </div>
+      </div>
+    </div>
+  </section>
 
-        <div class="lp-float lp-float-metrics" aria-hidden="true">
-          <div class="lp-fm-head">
-            <b>db-primary</b>
-            <span class="lp-ok">Healthy</span>
+  <div class="lp-container">
+    <div class="lp-plats" aria-label="Available platforms">
+      <span>{{icon "windows" "ico-fill"}}Windows</span>
+      <span>{{icon "apple" "ico-fill"}}macOS</span>
+      <span>{{icon "linux" "ico-fill"}}Linux</span>
+      <span>{{icon "android" "ico-fill"}}Android</span>
+      <span>{{icon "apple" "ico-fill"}}iOS <small>coming soon</small></span>
+    </div>
+  </div>
+
+
+  <!-- ============ The promise, and live sync numbers ============ -->
+  <section class="lp-section">
+    <div class="lp-container">
+      <div class="lp-head lp-reveal">
+        <h2>Your servers, your keys, on every device you own</h2>
+        <p class="lp-sub">
+          Sync is encrypted on your device before anything is uploaded,
+          so all the server stores is ciphertext.
+        </p>
+      </div>
+
+      <div class="lp-keep lp-reveal">
+        <div class="lp-keep-flow">
+          <div class="lp-keep-box">
+            <h3>On your devices</h3>
+            <dl>
+              <div><dt>Host</dt><dd>db-primary</dd></div>
+              <div><dt>Address</dt><dd>admin@10.0.2.5</dd></div>
+              <div><dt>Key</dt><dd>deploy (ed25519)</dd></div>
+            </dl>
+            <div class="lp-keep-os">{{icon "windows" "ico-fill"}}{{icon "apple" "ico-fill"}}{{icon "linux" "ico-fill"}}{{icon "android" "ico-fill"}}</div>
           </div>
-          <div class="lp-meter"><span>CPU</span><i><b style="width:34%"></b></i><em>34%</em></div>
-          <div class="lp-meter"><span>RAM</span><i><b style="width:61%"></b></i><em>61%</em></div>
-          <div class="lp-meter"><span>Disk</span><i><b style="width:48%"></b></i><em>48%</em></div>
-          <svg class="lp-spark" viewBox="0 0 200 42" preserveAspectRatio="none">
-            <path class="area" d="M0 32 L20 28 L40 30 L60 20 L80 24 L100 14 L120 18 L140 11 L160 16 L180 8 L200 12 L200 42 L0 42 Z"/>
-            <path d="M0 32 L20 28 L40 30 L60 20 L80 24 L100 14 L120 18 L140 11 L160 16 L180 8 L200 12"/>
-          </svg>
+          <div class="lp-keep-lock" aria-hidden="true">{{icon "lock"}}</div>
+          <div class="lp-keep-box app-dark">
+            <h3>On the server</h3>
+            <p>q8ZJp0v3mT1cXh9k2NfQ7Rwe4LbVtY6uIa0sDgPzHq1XfAe8Kj3Lm5No7Pq9Rs2Tu4Vw6Xy8Za1Bc3De5Fg7Hi9Jk2Lm4No6Pq8Rs0Tu3Vw5Xy7Za9BcR4kWmE2pYcS8nLxG</p>
+            <small>AES-256-GCM</small>
+          </div>
         </div>
-
-        <div class="lp-float lp-float-term" aria-hidden="true">
-          <div class="lp-float-bar">
-            <i></i>web-01
-            <span>ssh · 42ms</span>
-          </div>
-<pre><span class="p">deploy@web-01</span>:~$ <span class="t">systemctl status orders-api</span>
-● orders-api.service - Orders API
-     Active: <span class="s">active (running)</span> since Mon 09:14
-<span class="p">deploy@web-01</span>:~$ <span class="lp-caret"></span></pre>
+        <div class="lp-keep-zero">
+          <b>0</b>
+          <p>passwords or keys stored on the server in readable form</p>
         </div>
       </div>
 
-      <!-- Live stats from this sync server -->
-      <div class="lp-stats lp-reveal" aria-label="Live statistics from this sync server">
-        <div class="lp-stat">
-          <div class="n" id="s-users">{{.Stats.Users}}</div>
-          <div class="l">Accounts</div>
-        </div>
-        <div class="lp-stat">
-          <div class="n" id="s-snapshots">{{.Stats.Snapshots}}</div>
-          <div class="l">Encrypted snapshots</div>
-        </div>
-        <div class="lp-stat">
-          <div class="n" id="s-bytes">{{.Stats.BlobBytes}}</div>
-          <div class="l">Ciphertext stored</div>
-        </div>
-        <div class="lp-stat">
-          <div class="n" id="s-uptime">{{.Stats.Uptime}}</div>
-          <div class="l">Server uptime</div>
-        </div>
-        <div class="lp-stats-cap">
-          <i class="lp-live"></i>
-          Live from this sync server
-        </div>
+      <div class="lp-stats lp-reveal">
+        <h3><i class="lp-dot"></i>Live sync numbers</h3>
+        <dl>
+          <div>{{icon "users"}}<dt>Accounts</dt><dd id="s-users">{{.Stats.Users}}</dd></div>
+          <div>{{icon "lock"}}<dt>Encrypted snapshots</dt><dd id="s-snapshots">{{.Stats.Snapshots}}</dd></div>
+          <div>{{icon "database"}}<dt>Ciphertext stored</dt><dd id="s-bytes">{{.Stats.BlobBytes}}</dd></div>
+          <div>{{icon "clock"}}<dt>Sync uptime</dt><dd id="s-uptime">{{.Stats.Uptime}}</dd></div>
+        </dl>
       </div>
     </div>
   </section>
@@ -250,251 +198,175 @@
   <section class="lp-section" id="features">
     <div class="lp-container">
       <div class="lp-head lp-reveal">
-        <span class="lp-eyebrow">Everything in one app</span>
-        <h2>Built for the way you actually run servers</h2>
-        <p>
-          Stop juggling a terminal, an SFTP client, a folder of keys and a notes file.
-          Connexia keeps them side by side.
+        <h2>One app instead of five</h2>
+        <p class="lp-sub">
+          Stop juggling a terminal, a file transfer client, a folder of keys and a notes file.
         </p>
       </div>
 
       <div class="lp-bento">
-
         <article class="lp-card wide lp-reveal">
-          <div class="lp-card-ic">{{icon "server"}}</div>
-          <h3>Hosts &amp; groups</h3>
-          <p>
-            Nested groups, tags, favorites and instant search across names, addresses and users.
-            Hosts can inherit sign-in details from their group.
-          </p>
-          <div class="lp-card-vis">
-            <div class="lp-rows">
-              <div class="lp-row">
-                <i class="lp-st"></i>
-                <b>web-01</b>
-                <small>deploy@10.0.1.21</small>
-                <span class="lp-chip">production</span>
-              </div>
-              <div class="lp-row">
-                <i class="lp-st"></i>
-                <b>db-primary</b>
-                <small>admin@10.0.2.5</small>
-                <span class="lp-chip">databases</span>
-              </div>
-              <div class="lp-row">
-                <i class="lp-st off"></i>
-                <b>staging-api</b>
-                <small>deploy@10.0.9.8</small>
-                <span class="lp-chip">staging</span>
-              </div>
-            </div>
-          </div>
-        </article>
-
-        <article class="lp-card wide lp-reveal">
-          <div class="lp-card-ic">{{icon "terminal"}}</div>
           <h3>A terminal that keeps up</h3>
-          <p>
-            Tabs for every session, a library of snippets you can send with one click,
-            and quick reconnects when the network drops.
-          </p>
-          <div class="lp-card-vis">
-            <div class="lp-mtabs">
-              <span class="on"><i></i>web-01</span>
-              <span><i></i>db-primary</span>
-              <span>+</span>
-            </div>
-            <div class="lp-mterm">
-              <div><span class="p">deploy@web-01</span>:~$ <span class="t">tail -f /var/log/app.log</span></div>
-              <div class="d">13:04:21 INFO  GET /healthz 200 12ms</div>
-              <div class="d">13:04:22 INFO  POST /api/v1/orders 201 34ms</div>
-              <div><span class="w">13:04:23 WARN</span> <span class="d">slow query 412ms</span></div>
-            </div>
+          <p>Tabs for every session, snippets you can send with one click, and quick reconnects when the network drops.</p>
+          <div class="lp-vis app-dark lp-term">
+            <div class="lp-tabs"><span class="on"><i class="lp-dot"></i>web-01</span><span><i class="lp-dot"></i>db-primary</span></div>
+            <div><span class="p">deploy@web-01</span>:~$ tail -f /var/log/app.log</div>
+            <div class="d">13:04:21 INFO  GET /healthz 200 12ms</div>
+            <div class="d">13:04:22 INFO  POST /api/v1/orders 201 34ms</div>
+            <div class="w">13:04:23 WARN  slow query 412ms</div>
+            <div><span class="p">deploy@web-01</span>:~$ <span class="lp-caret"></span></div>
           </div>
         </article>
 
         <article class="lp-card lp-reveal">
-          <div class="lp-card-ic">{{icon "transfer"}}</div>
           <h3>SFTP file manager</h3>
-          <p>Browse, upload and download files on any host without opening a second app.</p>
-          <div class="lp-card-vis">
+          <p>Browse, upload and download on any host without a second app.</p>
+          <div class="lp-vis">
             <div class="lp-rows">
-              <div class="lp-row">
-                {{icon "folder" "am"}}
-                <b>config/</b>
-              </div>
-              <div class="lp-row">
-                {{icon "list"}}
-                <b>nginx.conf</b>
-                <span class="lp-chip">3.1 KB</span>
-              </div>
+              <div>{{icon "folder"}}<b>config</b></div>
+              <div>{{icon "list"}}<b>nginx.conf</b><span class="lp-chip">3.1 KB</span></div>
+              <div>{{icon "list"}}<b>app.tar.gz</b><span class="lp-chip">72%</span></div>
             </div>
-            <div class="lp-prog">
-              Uploading app.tar.gz · 72%
-              <i><b></b></i>
-            </div>
+            <div class="lp-prog"><i></i></div>
           </div>
         </article>
 
         <article class="lp-card lp-reveal">
-          <div class="lp-card-ic">{{icon "chart"}}</div>
           <h3>Live server metrics</h3>
-          <p>
-            CPU, memory, disks, network, services and cron jobs with history,
-            on Linux and FreeBSD / OPNsense.
-          </p>
-          <div class="lp-card-vis">
+          <p>CPU, memory, disks, network, services and cron jobs, on Linux and FreeBSD.</p>
+          <div class="lp-vis">
+            <div class="lp-vis-h"><i class="lp-dot"></i>db-primary<span class="pill ok">Healthy</span></div>
             <div class="lp-meter"><span>CPU</span><i><b style="width:28%"></b></i><em>28%</em></div>
-            <div class="lp-meter"><span>RAM</span><i><b class="warn" style="width:83%"></b></i><em>83%</em></div>
-            <svg class="lp-spark" viewBox="0 0 200 42" preserveAspectRatio="none">
+            <div class="lp-meter"><span>RAM</span><i><b style="width:61%"></b></i><em>61%</em></div>
+            <svg class="lp-spark" viewBox="0 0 200 42" preserveAspectRatio="none" aria-hidden="true">
               <path class="area" d="M0 30 L25 26 L50 31 L75 18 L100 22 L125 12 L150 17 L175 9 L200 14 L200 42 L0 42 Z"/>
               <path d="M0 30 L25 26 L50 31 L75 18 L100 22 L125 12 L150 17 L175 9 L200 14"/>
             </svg>
           </div>
         </article>
 
+        <article class="lp-card wide lp-reveal">
+          <h3>Hosts and groups</h3>
+          <p>Nested groups, tags and instant search. Hosts can inherit their sign-in details from the group.</p>
+          <div class="lp-vis">
+            <div class="lp-rows">
+              <div><i class="lp-dot"></i><b>web-01</b><small>deploy@10.0.1.21</small><span class="lp-chip lp-hide-s">production</span></div>
+              <div><i class="lp-dot"></i><b>db-primary</b><small>admin@10.0.2.5</small><span class="lp-chip lp-hide-s">databases</span></div>
+              <div><i class="lp-dot off"></i><b>staging-api</b><small>deploy@10.0.9.8</small><span class="lp-chip lp-hide-s">staging</span></div>
+              <div><i class="lp-dot"></i><b>opnsense-fw</b><small>root@10.0.0.1</small><span class="lp-chip lp-hide-s">network</span></div>
+            </div>
+          </div>
+        </article>
+
+        <article class="lp-card wide lp-reveal">
+          <h3>Remote desktops too</h3>
+          <p>Open Windows machines over RDP and anything else over VNC, in tabs next to your terminals.</p>
+          <div class="lp-vis app-dark lp-rd">
+            <div class="lp-rd-tabs" role="tablist" aria-label="Example remote desktops">
+              <button type="button" role="tab" id="rd-tab-1" aria-controls="rd-1" aria-selected="true">{{icon "windows" "ico-fill"}}win-build<small>RDP</small></button>
+              <button type="button" role="tab" id="rd-tab-2" aria-controls="rd-2" aria-selected="false" tabindex="-1">{{icon "linux" "ico-fill"}}lab-pi<small>VNC</small></button>
+            </div>
+            <button class="lp-rd-play" id="rd-play" type="button" hidden>{{icon "pause" "is-pause"}}{{icon "play" "is-play"}}</button>
+            <div class="lp-rd-view">
+              <div role="tabpanel" id="rd-1" aria-labelledby="rd-tab-1" class="on"><img src="/assets/img/desktop-windows.svg" width="640" height="400" alt="A Windows desktop with File Explorer, PowerShell and the taskbar"></div>
+              <div role="tabpanel" id="rd-2" aria-labelledby="rd-tab-2"><img src="/assets/img/desktop-linux.svg" width="640" height="400" alt="A Linux desktop with a terminal, a system monitor and the dock"></div>
+            </div>
+          </div>
+        </article>
+
         <article class="lp-card lp-reveal">
-          <div class="lp-card-ic">{{icon "tunnel"}}</div>
           <h3>Port forwarding</h3>
-          <p>Save SSH tunnels once and bring them up with a single click whenever you need them.</p>
-          <div class="lp-card-vis">
-            <div class="lp-flow">
-              <span class="lp-node">localhost:5432</span>
-              <span class="lp-wire"></span>
-              <span class="lp-node">bastion</span>
-              <span class="lp-wire"></span>
-              <span class="lp-node">db:5432</span>
+          <p>Save an SSH tunnel once, then bring it up with one click.</p>
+          <div class="lp-vis app-dark lp-tun">
+            <div class="lp-tun-h">
+              <div><b id="tun-name">Production database</b><small id="tun-state">Local forward, running</small></div>
+              <button type="button" role="switch" id="tun-switch" aria-checked="true" aria-labelledby="tun-name"></button>
             </div>
-            <div class="lp-flow-note">
-              <i></i>
-              Tunnel running
-            </div>
+            <ol>
+              <li>{{icon "monitor"}}<div><b>This computer</b><small>localhost:5432</small></div></li>
+              <li class="via">{{icon "shield"}}<div><b>bastion</b><small>deploy@203.0.113.10</small></div><span>SSH</span></li>
+              <li>{{icon "database"}}<div><b>db-primary</b><small>10.0.2.5:5432</small></div></li>
+            </ol>
+            <pre>$ psql -h localhost -p 5432
+<span id="tun-out" aria-live="polite">Connected to db-primary.</span></pre>
           </div>
         </article>
 
         <article class="lp-card lp-reveal">
-          <div class="lp-card-ic">{{icon "key"}}</div>
           <h3>SSH key vault</h3>
-          <p>Keep private keys in an encrypted vault and assign them per host or to a whole group.</p>
-          <div class="lp-card-vis">
+          <p>Private keys stay encrypted. Assign them to a host or a whole group.</p>
+          <div class="lp-vis">
             <div class="lp-rows">
-              <div class="lp-row">
-                {{icon "key" "ac"}}
-                <b>deploy</b>
-                <span class="lp-chip">ed25519</span>
-              </div>
-              <div class="lp-row">
-                {{icon "key" "ac"}}
-                <b>legacy-ops</b>
-                <span class="lp-chip">rsa-4096</span>
-              </div>
+              <div>{{icon "key"}}<b>deploy</b><span class="lp-chip">ed25519</span></div>
+              <div>{{icon "key"}}<b>legacy-ops</b><span class="lp-chip">rsa-4096</span></div>
+              <div>{{icon "key"}}<b>backup</b><span class="lp-chip">ed25519</span></div>
             </div>
           </div>
         </article>
 
-        <article class="lp-card lp-reveal">
-          <div class="lp-card-ic">{{icon "code"}}</div>
-          <h3>Snippets</h3>
-          <p>Save the commands you type every day and run them in any session.</p>
-          <div class="lp-card-vis">
-            <div class="lp-rows">
-              <div class="lp-row"><small>$ docker compose pull &amp;&amp; docker compose up -d</small></div>
-              <div class="lp-row"><small>$ sudo journalctl -u app -n 200 --no-pager</small></div>
-            </div>
-          </div>
-        </article>
-
-        <article class="lp-card lp-reveal">
-          <div class="lp-card-ic">{{icon "users"}}</div>
+        <article class="lp-card wide lp-reveal">
           <h3>Team workspaces</h3>
-          <p>Share hosts with your team in end-to-end encrypted workspaces, with key rotation and an audit log.</p>
-          <div class="lp-card-vis">
-            <div class="lp-row">
-              <span class="lp-avatars">
-                <span style="--c:#3ddc97">AK</span>
-                <span style="--c:#5b9df7">MR</span>
-                <span style="--c:#f5b841">JL</span>
-              </span>
-              <b>Platform team</b>
-              <span class="lp-chip">6 members</span>
+          <p>Share hosts in end-to-end encrypted workspaces, with member roles, key rotation and an audit log.</p>
+          <div class="lp-vis">
+            <div class="lp-vis-h">
+              Platform team
+              <span class="lp-people"><span style="--c:#3ddc97">AK</span><span style="--c:#9dbdff">MR</span><span style="--c:#ffd08a">JL</span></span>
+            </div>
+            <div class="lp-rows">
+              <div>{{icon "users"}}<b>Member added</b><small class="lp-hide-s">JL</small></div>
+              <div>{{icon "lock"}}<b>Workspace key rotated</b><small class="lp-hide-s">AK</small></div>
+              <div>{{icon "server"}}<b>12 shared hosts</b><small class="lp-hide-s">Production</small></div>
             </div>
           </div>
         </article>
-
-      </div>
-
-      <div class="lp-also lp-reveal">
-        <span>{{icon "shield"}}Known-host verification</span>
-        <span>{{icon "list"}}Connection logs</span>
-        <span>{{icon "palette"}}Custom themes</span>
-        <span>{{icon "lock"}}Two-factor sign-in</span>
       </div>
     </div>
   </section>
 
 
   <!-- ============ Security ============ -->
-  <section class="lp-section alt" id="security">
+  <section class="lp-section" id="security">
     <div class="lp-container lp-split">
       <div class="lp-reveal">
-        <span class="lp-eyebrow">Zero-knowledge sync</span>
-        <h2>Your servers stay yours</h2>
-        <p class="lp-sub">
-          When you turn on sync, everything is encrypted on your device before it's uploaded,
-          so the sync server only ever holds data it can't read.
-        </p>
-
-        <ol class="lp-steps">
-          <li>
-            <span class="lp-step-n">01</span>
-            <div>
-              <h4>Encrypted on your device</h4>
-              <p>A key is derived from your password with PBKDF2-SHA256 (100,000 rounds). It never leaves your devices.</p>
-            </div>
-          </li>
-          <li>
-            <span class="lp-step-n">02</span>
-            <div>
-              <h4>Stored as ciphertext</h4>
-              <p>The server keeps an AES-256-GCM encrypted snapshot and an scrypt hash of your password. Nothing readable.</p>
-            </div>
-          </li>
-          <li>
-            <span class="lp-step-n">03</span>
-            <div>
-              <h4>Unlocked where you sign in</h4>
-              <p>Your other devices download the snapshot and decrypt it locally with the same password.</p>
-            </div>
-          </li>
-        </ol>
-
-        <div class="lp-tags">
-          <span>AES-256-GCM</span>
-          <span>PBKDF2-SHA256</span>
-          <span>scrypt</span>
-          <span>TOTP 2FA</span>
-          <span>Self-hostable</span>
+        <h2>Why it's safe to sync</h2>
+        <p class="lp-sub">Your hosts, passwords and keys are encrypted before they leave your device. The server only stores the result.</p>
+        <div class="lp-accs">
+          <details class="lp-acc" name="sec" open>
+            <summary>{{icon "lock"}}Encrypted on your device</summary>
+            <p>A key is derived from your password with PBKDF2-SHA256 (100,000 rounds). It never leaves your devices.</p>
+          </details>
+          <details class="lp-acc" name="sec">
+            <summary>{{icon "database"}}Stored as ciphertext</summary>
+            <p>The server keeps an AES-256-GCM encrypted snapshot and an scrypt hash of your password. Nothing readable.</p>
+          </details>
+          <details class="lp-acc" name="sec">
+            <summary>{{icon "key"}}Unlocked where you sign in</summary>
+            <p>Your other devices download the snapshot and decrypt it locally with the same password. You can add two-factor sign-in on top.</p>
+          </details>
+          <details class="lp-acc" name="sec">
+            <summary>{{icon "server"}}Yours to host</summary>
+            <p>Run the sync server on your own hardware if you would rather keep everything in-house. <a href="/docs#self-host">Read the guide</a></p>
+          </details>
         </div>
       </div>
 
-      <div class="lp-vault lp-reveal">
-        <div class="lp-vault-bar">
-          {{icon "lock"}}
-          What the sync server stores
-          <span>GET /api/sync</span>
-        </div>
+      <div class="lp-vault-wrap lp-reveal">
+        <div class="lp-vault app-dark">
+          <div class="lp-vis-h">{{icon "database"}}What the server stores</div>
 <pre>{
-  <span class="k">"revision"</span>: <span class="n">42</span>,
-  <span class="k">"updatedAt"</span>: <span class="s">"2026-09-15T09:41:07Z"</span>,
-  <span class="k">"blob"</span>: <span class="s">"q8ZJp0v3mT1cXh9k2NfQ7Rwe4LbVtY6uIa0sDgPz
-           Hq1XfAe8Kj3Lm5No7Pq9Rs2Tu4Vw6Xy8Za1Bc3De
-           5Fg7Hi9Jk2Lm4No6Pq8Rs0Tu3Vw5Xy7Za9Bc…=="</span>
+  <span class="k">"revision"</span>: 42,
+  <span class="k">"updatedAt"</span>: <span class="s">"2026-12-15T09:41:07Z"</span>,
+  <span class="k">"blob"</span>: <span class="s">"q8ZJp0v3mT1cXh9k2NfQ7Rwe4LbVtY6u
+    Ia0sDgPzHq1XfAe8Kj3Lm5No7Pq9Rs2Tu4Vw
+    6Xy8Za1Bc3De5Fg7Hi9Jk2Lm4No6Pq8Rs0Tu
+    3Vw5Xy7Za9BcR4kWmE2pYcS8nLxG…=="</span>
 }
-<span class="c">// AES-256-GCM. Only your password can open it.</span></pre>
-        <div class="lp-vault-foot">
-          <span>{{icon "x"}}No hostnames</span>
-          <span>{{icon "x"}}No passwords</span>
-          <span>{{icon "x"}}No private keys</span>
+<span class="c">// Only your password can open it.</span></pre>
+          <ul>
+            <li>{{icon "x"}}No hostnames</li>
+            <li>{{icon "x"}}No passwords</li>
+            <li>{{icon "x"}}No private keys</li>
+          </ul>
         </div>
       </div>
     </div>
@@ -505,50 +377,47 @@
   <section class="lp-section">
     <div class="lp-container">
       <div class="lp-head lp-reveal">
-        <span class="lp-eyebrow">Why Connexia</span>
-        <h2>Everything a classic SSH client leaves out</h2>
-        <p>One native app with sync, instead of a terminal plus a stack of separate tools.</p>
+        <h2>What a classic SSH client leaves out</h2>
       </div>
-
       <div class="lp-table-wrap lp-reveal">
         <table class="lp-table">
           <thead>
             <tr>
               <th scope="col">Capability</th>
-              <th scope="col" class="us">Connexia</th>
+              <th scope="col" class="us"><span class="lp-us"><span class="brand-mark">{{template "mark"}}</span>Connexia</span></th>
               <th scope="col">Typical SSH client</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td>Windows, macOS, Linux &amp; Android</td>
+              <td>Windows, macOS, Linux and Android</td>
               <td class="us"><span class="lp-yes">{{icon "check"}}One app everywhere</span></td>
-              <td><span class="lp-no">Usually one platform</span></td>
+              <td>Usually one platform</td>
             </tr>
             <tr>
-              <td>Host groups, tags &amp; search</td>
+              <td>Host groups, tags and search</td>
               <td class="us"><span class="lp-yes">{{icon "check"}}Nested groups</span></td>
-              <td><span class="lp-no">Flat session list</span></td>
+              <td>Flat session list</td>
             </tr>
             <tr>
               <td>SFTP file manager</td>
               <td class="us"><span class="lp-yes">{{icon "check"}}Built in</span></td>
-              <td><span class="lp-no">Separate app</span></td>
+              <td>Separate app</td>
             </tr>
             <tr>
-              <td>Server metrics, services &amp; cron</td>
+              <td>Server metrics, services and cron</td>
               <td class="us"><span class="lp-yes">{{icon "check"}}Built in</span></td>
-              <td><span class="lp-no">{{icon "x"}}Not included</span></td>
+              <td>Not included</td>
             </tr>
             <tr>
               <td>Encrypted cross-device sync</td>
-              <td class="us"><span class="lp-yes">{{icon "check"}}Zero-knowledge</span></td>
-              <td><span class="lp-no">{{icon "x"}}Not included</span></td>
+              <td class="us"><span class="lp-yes">{{icon "check"}}End-to-end encrypted</span></td>
+              <td>Not included</td>
             </tr>
             <tr>
               <td>Price</td>
-              <td class="us"><span class="lp-yes">{{icon "check"}}Free &amp; open source</span></td>
-              <td><span class="lp-no">Often paid per seat</span></td>
+              <td class="us"><span class="lp-yes">{{icon "check"}}Free and open source</span></td>
+              <td>Often paid per seat</td>
             </tr>
           </tbody>
         </table>
@@ -558,56 +427,38 @@
 
 
   <!-- ============ Pricing ============ -->
-  <section class="lp-section alt" id="pricing">
+  <section class="lp-section" id="pricing">
     <div class="lp-container">
       <div class="lp-head lp-reveal">
-        <span class="lp-eyebrow">Pricing</span>
-        <h2>Free. Every feature, every platform.</h2>
-        <p>No paid tiers and no feature gates. You only choose where your encrypted sync data lives.</p>
+        <h2>Free, with every feature</h2>
+        <p class="lp-sub">There are no paid tiers. You only choose where your encrypted sync data lives.</p>
       </div>
 
-      <div class="lp-plans">
-        <div class="lp-plan featured lp-reveal">
-          <div class="lp-plan-top">
-            <h3>Connexia Cloud</h3>
-            <span class="lp-badge">Easiest</span>
-          </div>
-          <div class="lp-plan-price">Free<span>forever</span></div>
-          <p class="lp-plan-desc">
-            Use the hosted sync server at sync.connexia.run.
-            It's zero-knowledge, so even we can't read your data.
-          </p>
-          <ul class="lp-check">
+      <div class="lp-plans lp-reveal">
+        <div class="lp-plan featured">
+          <h3>Connexia Cloud</h3>
+          <div class="lp-price">$0<small>forever</small></div>
+          <p>Use the hosted sync server at sync.connexia.run. The quickest way to start.</p>
+          <ul>
             <li>{{icon "check"}}End-to-end encrypted sync</li>
-            <li>{{icon "check"}}Two-factor authentication</li>
+            <li>{{icon "check"}}Two-factor sign-in</li>
             <li>{{icon "check"}}Works on all your devices</li>
           </ul>
           <a class="btn primary lg block" href="/register">Create free account</a>
         </div>
-
-        <div class="lp-plan lp-reveal">
-          <div class="lp-plan-top">
-            <h3>Self-hosted</h3>
-            <span class="lp-badge">Full control</span>
-          </div>
-          <div class="lp-plan-price">Free<span>on your hardware</span></div>
-          <p class="lp-plan-desc">
-            Run the sync server yourself as a single binary or Docker container,
-            on a VPS, a Raspberry Pi or your homelab.
-          </p>
-          <ul class="lp-check">
+        <div class="lp-plan">
+          <h3>Self-hosted</h3>
+          <div class="lp-price">$0<small>on your hardware</small></div>
+          <p>Run the sync server on a VPS, a Raspberry Pi or your homelab.</p>
+          <ul>
+            <li>{{icon "check"}}Single binary or Docker container</li>
             <li>{{icon "check"}}PostgreSQL or built-in SQLite</li>
-            <li>{{icon "check"}}Admin panel and first-run setup</li>
-            <li>{{icon "check"}}Deploys in minutes with Docker or Coolify</li>
+            <li>{{icon "check"}}Admin panel included</li>
           </ul>
           <a class="btn ghost lg block" href="/docs#self-host">Self-hosting guide</a>
         </div>
       </div>
-
-      <p class="lp-foot-note">
-        The whole project is open source.
-        <a href="https://github.com/Theyka/Connexia">Star it on GitHub</a>
-      </p>
+      <p class="lp-note">The whole project is open source. <a href="https://github.com/Theyka/Connexia">See it on GitHub</a></p>
     </div>
   </section>
 
@@ -616,105 +467,97 @@
   <section class="lp-section" id="downloads">
     <div class="lp-container">
       <div class="lp-head lp-reveal">
-        <span class="lp-eyebrow">Download</span>
         <h2>Get Connexia</h2>
-        <p>
-          Latest release v<span data-version>0.2.9</span>.
-          Install it everywhere you work; your hosts and keys follow you.
-        </p>
+        <p class="lp-sub">Version <span data-version>0.4.6</span>. Install it everywhere you work.</p>
       </div>
 
       <div class="lp-dl">
         <div class="lp-dl-card lp-reveal" data-os="windows">
           <span class="lp-dl-you">Your device</span>
-          <div class="lp-dl-ic">{{icon "windows" "ico-fill"}}</div>
+          {{icon "windows" "ico-fill"}}
           <h3>Windows</h3>
-          <div class="lp-dl-meta">Installer · x64</div>
-          <div class="lp-dl-ver">v<span data-version>0.2.9</span></div>
-          <div class="lp-dl-spacer"></div>
-          <a class="btn primary" href="https://github.com/Theyka/Connexia/releases/latest/download/connexia-setup.exe">Download</a>
+          <p>Installer, x64</p>
+          <a class="btn ghost" href="https://github.com/Theyka/Connexia/releases/latest/download/connexia-setup.exe">Download</a>
         </div>
-
         <div class="lp-dl-card lp-reveal" data-os="macos">
           <span class="lp-dl-you">Your device</span>
-          <div class="lp-dl-ic">{{icon "apple" "ico-fill"}}</div>
+          {{icon "apple" "ico-fill"}}
           <h3>macOS</h3>
-          <div class="lp-dl-meta">Apple Silicon · DMG</div>
-          <div class="lp-dl-ver">v<span data-version>0.2.9</span></div>
-          <div class="lp-dl-spacer"></div>
-          <a class="btn primary" href="https://github.com/Theyka/Connexia/releases/latest/download/connexia-macos-arm64.dmg">Download</a>
-          <span class="lp-dl-note"><a href="/docs#macos">First launch help</a></span>
+          <p>Apple Silicon, DMG<br><a href="/docs#macos">First launch help</a></p>
+          <a class="btn ghost" href="https://github.com/Theyka/Connexia/releases/latest/download/connexia-macos-arm64.dmg">Download</a>
         </div>
-
         <div class="lp-dl-card lp-reveal" data-os="linux">
           <span class="lp-dl-you">Your device</span>
-          <div class="lp-dl-ic">{{icon "linux" "ico-fill"}}</div>
+          {{icon "linux" "ico-fill"}}
           <h3>Linux</h3>
-          <div class="lp-dl-meta">x64 · tar.gz</div>
-          <div class="lp-dl-ver">v<span data-version>0.2.9</span></div>
-          <div class="lp-dl-spacer"></div>
-          <a class="btn primary" href="https://github.com/Theyka/Connexia/releases/latest/download/connexia-linux-x64.tar.gz">Download</a>
+          <p>x64, tar.gz</p>
+          <a class="btn ghost" href="https://github.com/Theyka/Connexia/releases/latest/download/connexia-linux-x64.tar.gz">Download</a>
         </div>
-
         <div class="lp-dl-card lp-reveal" data-os="android">
           <span class="lp-dl-you">Your device</span>
-          <div class="lp-dl-ic">{{icon "android" "ico-fill"}}</div>
+          {{icon "android" "ico-fill"}}
           <h3>Android</h3>
-          <div class="lp-dl-meta">APK · arm64, armv7, x86_64</div>
-          <div class="lp-dl-ver">v<span data-version>0.2.9</span></div>
-          <div class="lp-dl-spacer"></div>
-          <a class="btn primary" href="https://github.com/Theyka/Connexia/releases/latest/download/app-release.apk">Download</a>
+          <p>APK for arm64, armv7 and x86_64</p>
+          <a class="btn ghost" href="https://github.com/Theyka/Connexia/releases/latest/download/app-release.apk">Download</a>
         </div>
-
         <div class="lp-dl-card lp-reveal" data-os="ios">
           <span class="lp-dl-you">Your device</span>
-          <div class="lp-dl-ic">{{icon "phone"}}</div>
+          {{icon "apple" "ico-fill"}}
           <h3>iOS</h3>
-          <div class="lp-dl-meta">iPhone &amp; iPad</div>
-          <div class="lp-dl-ver">In development</div>
-          <div class="lp-dl-spacer"></div>
+          <p>iPhone and iPad</p>
           <span class="lp-soon">Coming soon</span>
         </div>
       </div>
 
       <div class="lp-server lp-reveal">
-        <div class="lp-server-ic">{{icon "server"}}</div>
-        <div class="lp-server-copy">
+        <div>
           <h3>Sync server</h3>
-          <p>Self-host your own sync backend. One file, no dependencies.</p>
+          <p>Host your own sync. One file, no dependencies.</p>
         </div>
         <div class="lp-server-btns">
-          <a class="btn ghost" href="https://github.com/Theyka/Connexia/releases/latest/download/connexia-server-linux-x64">
-            {{icon "linux" "ico-fill"}}
-            Linux x64
-          </a>
-          <a class="btn ghost" href="https://github.com/Theyka/Connexia/releases/latest/download/connexia-server-windows-x64.exe">
-            {{icon "windows" "ico-fill"}}
-            Windows x64
-          </a>
-          <a class="btn ghost" href="/docs#self-host">
-            {{icon "book"}}
-            Setup guide
-          </a>
+          <a class="btn ghost" href="https://github.com/Theyka/Connexia/releases/latest/download/connexia-server-linux-x64">{{icon "linux" "ico-fill"}}Linux x64</a>
+          <a class="btn ghost" href="https://github.com/Theyka/Connexia/releases/latest/download/connexia-server-windows-x64.exe">{{icon "windows" "ico-fill"}}Windows x64</a>
+          <a class="btn ghost" href="/docs#self-host">{{icon "book"}}Setup guide</a>
         </div>
       </div>
     </div>
   </section>
 
 
-  <!-- ============ Final call to action ============ -->
-  <section class="lp-section lp-section-cta">
-    <div class="lp-container">
-      <div class="lp-cta lp-reveal">
-        <h2>Bring order to your servers today</h2>
-        <p>Download Connexia for free and connect to your first host in under a minute.</p>
-        <div class="lp-ctas">
-          <a class="btn primary lg" href="/#downloads">
-            {{icon "download"}}
-            Download Connexia
-          </a>
-          <a class="btn ghost lg auth-out" href="/register">Create free account</a>
-        </div>
+  <!-- ============ Questions and closing ============ -->
+  <section class="lp-end">
+    <div class="lp-container lp-faq">
+      <div class="lp-head lp-reveal"><h2>Questions, answered</h2></div>
+      <div class="lp-accs lp-reveal">
+          <details class="lp-acc" name="faq" open>
+            <summary>Do I need an account?</summary>
+            <p>No. The app works fully offline. You only need an account to sync between devices or share a team workspace.</p>
+          </details>
+          <details class="lp-acc" name="faq">
+            <summary>Can you see my servers or passwords?</summary>
+            <p>No. Your synced hosts, passwords and keys are encrypted on your device first, and the server only stores the result. Your email address and account settings are stored so you can sign in.</p>
+          </details>
+          <details class="lp-acc" name="faq">
+            <summary>What if I forget my password?</summary>
+            <p>Your password is the encryption key, so nobody can reset it and recover the synced data. Keep it in a password manager.</p>
+          </details>
+          <details class="lp-acc" name="faq">
+            <summary>Can I use it in a browser?</summary>
+            <p>Yes. Sign in to open the web dashboard. If you host your own sync server, you decide whether terminals can be opened there.</p>
+          </details>
+          <details class="lp-acc" name="faq">
+            <summary>Is it really free?</summary>
+            <p>Yes. There are no paid tiers, and the source code of the app and the server is on <a href="https://github.com/Theyka/Connexia">GitHub</a>.</p>
+          </details>
+      </div>
+    </div>
+
+    <div class="lp-cta lp-reveal">
+      <h2><span>Bring order</span> to your servers</h2>
+      <p class="lp-sub">Connect to your first host in under a minute.</p>
+      <div class="lp-ctas">
+        <a class="btn primary lg" href="/#downloads">Download Connexia</a>
+        <a class="btn ghost lg auth-out" href="/register">Create free account</a>
       </div>
     </div>
   </section>
@@ -723,6 +566,7 @@
 
 {{template "footer" .}}
 <script src="/assets/js/site.js"></script>
+<script src="/assets/js/desktops.js"></script>
 </body>
 </html>
 {{end}}

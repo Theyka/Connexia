@@ -113,8 +113,8 @@ func HandleLogin(w http.ResponseWriter, r *http.Request) {
 		Headline: "Back in control of every server.",
 		Sub:      "Sign in once, and your hosts, keys and snippets are available on every device you own.",
 		Features: []string{
-			"Zero-knowledge, end-to-end encrypted sync",
-			"Windows, Linux, macOS, iOS and Android",
+			"End-to-end encrypted sync",
+			"Windows, macOS, Linux and Android",
 			"Optional two-factor authentication",
 		},
 	})

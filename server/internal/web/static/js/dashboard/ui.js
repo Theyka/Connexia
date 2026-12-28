@@ -709,11 +709,11 @@ export async function copyToClipboard(text, message) {
 
 export function connexiaMark(size = 40) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "1.655 1.655 20.69 20.69");
+  svg.setAttribute("viewBox", "0 0 64 64");
   svg.setAttribute("aria-hidden", "true");
   svg.innerHTML =
-    '<path d="M6.6 7.9 10.2 12 6.6 14.8" stroke-width="1.9"/>' +
-    '<path d="M12.1 16.1h5.4" stroke-width="1.7"/>';
+    '<path class="c" d="M46.5 19.5a17.7 17.7 0 1 0 0 25" stroke-width="8"/>' +
+    '<path d="m30 24.5 7.5 7.5-7.5 7.5" stroke-width="7"/>';
   return h("span", { class: "mark", style: { "--size": size + "px" } }, svg);
 }
 

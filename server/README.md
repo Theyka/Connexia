@@ -92,7 +92,7 @@ To deploy in [Coolify](https://coolify.io), with the repo pushed to GitHub:
 | GET    | /api/health     | —                        | Liveness check                  |
 | GET    | /api/setup/status | —                      | `{ adminExists }` — tells the client whether to offer a first-run admin registration |
 | POST   | /api/account/delete | (Bearer token)        | Permanently delete the account, its sessions and its snapshot |
-| GET    | /api/admin/users   | (admin Bearer token)   | List all accounts (admin only)  |
+| GET    | /api/admin/users   | (admin Bearer token)   | `{ users, me, workspaces }`: all accounts with their last sync, your own account ID and the number of team workspaces (admin only) |
 | POST   | /api/admin/users/delete | (admin Bearer token, `{ id }`) | Delete any account (admin only; the last admin cannot be removed) |
 | POST   | /api/admin/users/role | (admin Bearer token, `{ id, isAdmin }`) | Promote/demote an admin (admin only) |
 
@@ -162,9 +162,10 @@ Account management is available right from the browser:
   skip email verification). Clients can check `GET /api/setup/status` →
   `{ "adminExists": bool }` to detect this state.
 - **After setup** — `/admin` requires signing in as the admin account, then
-  shows the per-account list (email, role, creation date, verification, 2FA,
-  sessions, blob size) with actions: **delete an account** and **promote /
-  demote** admins. The last admin can never be deleted or demoted. The admin
+  shows an overview (account growth, sync activity, 2FA use, storage and
+  anything that needs attention), a searchable account list with actions to
+  **delete an account** and **promote / demote** admins, and the server
+  settings. Admins with 2FA enter their code here too. The last admin can never be deleted or demoted. The admin
   API is `GET /api/admin/users` plus `POST /api/admin/users/delete` and
   `POST /api/admin/users/role`, all with the admin account's session token
   as a `Bearer` header.

@@ -2,19 +2,14 @@
 {{define "brand"}}
 <a class="brand" href="/" aria-label="Connexia home">
   <span class="brand-mark" aria-hidden="true">
-    <svg
-      viewBox="0 0 24 24"
-      width="17"
-      height="17"
-      fill="none"
-      stroke="currentColor"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-    >
-      <path d="M6.6 7.9 10.2 12 6.6 14.8" stroke-width="1.9"/>
-      <path d="M12.1 16.1h5.4" stroke-width="1.7"/>
-    </svg>
+    {{template "mark"}}
   </span>
   <span class="brand-name">Connexia</span>
 </a>
 {{end}}
+
+{{/* The logo itself: a C around a terminal prompt. */}}
+{{define "mark"}}<svg viewBox="0 0 64 64" aria-hidden="true">
+  <path d="M46.5 19.5a17.7 17.7 0 1 0 0 25" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round"/>
+  <path d="m30 24.5 7.5 7.5-7.5 7.5" fill="none" stroke="#3ddc97" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>{{end}}

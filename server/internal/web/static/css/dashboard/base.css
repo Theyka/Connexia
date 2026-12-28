@@ -1201,3 +1201,7 @@ textarea.tf-input {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+
+.mark .c {
+  stroke: var(--text);
+}

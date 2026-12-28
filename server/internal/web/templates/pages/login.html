@@ -6,10 +6,12 @@
   {{template "siteCSS"}}
 </head>
 <body>
-<div class="auth">
+<main class="auth">
+  {{template "themeToggle"}}
   {{template "authAside" .}}
 
   <div class="auth-form">
+    {{template "brand" .}}
     <h2>Welcome back</h2>
     <p class="sub">Sign in to your Connexia account.</p>
 
@@ -48,7 +50,7 @@
 
     <p class="auth-alt">New here? <a href="/register">Create an account</a></p>
   </div>
-</div>
+</main>
 
 <script src="/assets/js/site.js"></script>
 <script src="/assets/js/login.js"></script>

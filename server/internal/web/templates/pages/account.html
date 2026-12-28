@@ -3,53 +3,36 @@
 <html lang="en">
 <head>
   {{template "pageHead" .}}
+  {{template "siteCSS"}}
   <link rel="stylesheet" href="/assets/css/account.css">
 </head>
 <body>
-<div class="wrap">
-  <div class="brand">
-    <div class="logo">
-      <svg
-        viewBox="0 0 24 24"
-        width="22"
-        height="22"
-        fill="none"
-        stroke="#3ddc97"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
-        <path d="M6.6 7.9 10.2 12 6.6 14.8" stroke-width="1.9"/>
-        <path d="M12.1 16.1h5.4" stroke-width="1.7"/>
-      </svg>Connexia<span>Sync</span>
-    </div>
-    <p id="state">Loading your account&hellip;</p>
-  </div>
+<main class="acct">
+  {{template "themeToggle"}}
+  {{template "brand" .}}
 
-  <div class="card" id="card" style="display:none">
-    <div class="row">
-      <div class="k">Email</div>
-      <div class="v" id="v-email">&mdash;</div>
-    </div>
-    <div class="row">
-      <div class="k">Role</div>
-      <div class="v" id="v-role">&mdash;</div>
-    </div>
-    <div class="row">
-      <div class="k">Email verified</div>
-      <div class="v" id="v-verified">&mdash;</div>
-    </div>
-    <div class="row">
-      <div class="k">Two-factor</div>
-      <div class="v" id="v-2fa">&mdash;</div>
-    </div>
+  <section class="acct-card">
+    <h1>Your account</h1>
+    <p class="muted" id="state">Loading your account…</p>
 
-    <button id="signout" onclick="signOut()">Sign out</button>
-    <button id="del" onclick="delAccount()">Delete account</button>
-    <div id="msg"></div>
-  </div>
+    <div id="card" hidden>
+      <dl>
+        <div><dt>Email</dt><dd id="v-email"></dd></div>
+        <div><dt>Role</dt><dd id="v-role"></dd></div>
+        <div><dt>Email confirmed</dt><dd id="v-verified"></dd></div>
+        <div><dt>Two-factor sign-in</dt><dd id="v-2fa"></dd></div>
+      </dl>
 
-  <p class="alt"><a href="/">Back to home</a></p>
-</div>
+      <a class="btn primary block" href="/dashboard">Open web dashboard</a>
+      <a class="btn ghost block" id="v-admin" href="/admin" hidden>Manage this server</a>
+      <button class="btn ghost block" type="button" id="signout">Sign out</button>
+      <button class="acct-del" type="button" id="del">Delete account</button>
+    </div>
+    <div id="msg" class="auth-msg" role="status"></div>
+  </section>
+
+  <a class="acct-home" href="/">Back to home</a>
+</main>
 
 <script src="/assets/js/account.js"></script>
 </body>

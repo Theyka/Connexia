@@ -9,7 +9,13 @@
 <title>{{.Title}}</title>
 {{end}}
 
-{{/* Base stylesheet for the auth pages and the dashboard. */}}
+{{/* Theme and base stylesheet for the auth, account and admin pages. */}}
 {{define "siteCSS"}}
+{{template "theme"}}
 <link rel="stylesheet" href="/assets/css/site.css">
 {{end}}
+
+{{/* Applies the saved or system theme before the page paints. */}}
+{{define "theme"}}<script src="/assets/js/theme.js"></script>{{end}}
+
+{{define "themeToggle"}}<button class="theme-btn" type="button" data-theme-toggle aria-label="Switch between light and dark theme" title="Switch theme">{{icon "moon" "to-dark"}}{{icon "sun" "to-light"}}</button>{{end}}
