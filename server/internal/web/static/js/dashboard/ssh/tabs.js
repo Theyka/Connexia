@@ -1,8 +1,8 @@
 import { h, icon, osIconName } from "../dom.js";
-import { showMenu } from "../ui.js";
+import { iconButton, showMenu } from "../ui.js";
 import * as terminals from "./sessions.js";
 
-export function createSessionTabs({ strip, end, mobileRow, app }) {
+export function createSessionTabs({ strip, end, app }) {
   let renaming = null;
 
   function activate(session) {
@@ -43,28 +43,28 @@ export function createSessionTabs({ strip, end, mobileRow, app }) {
         { icon: "content-copy-outlined", label: "Duplicate", onSelect: () => terminals.duplicate(session) },
         { icon: "drive-file-rename-outline", label: "Rename", onSelect: () => startRename(session, label) },
         { icon: "close", label: "Close", danger: true, onSelect: () => terminals.closeSession(session) },
-      ]
-        .filter(Boolean)
-        .map((item) => ({ ...item, iconSize: 15 })),
+      ],
     });
   }
 
   function tab(session, inTerminals) {
     const selected = inTerminals && session.id === terminals.state.activeId;
     const label = h("span", { class: "tab-label", text: session.label });
+    // The system icon turns into an x when the pointer is on it.
     const close = h(
-      "span",
+      "button",
       {
+        type: "button",
         class: "tab-close",
-        role: "button",
-        "data-tip": "Close session",
+        "data-tip": "Close",
+        "aria-label": "Close " + session.label,
         onClick: (event) => {
           event.stopPropagation();
           terminals.closeSession(session);
         },
       },
-      icon(session.os ? osIconName(session.os) : "close", 13, "tab-os"),
-      icon("close", 13, "tab-x"),
+      icon(osIconName(session.os), 16, "tab-os"),
+      icon("close", 15, "tab-x"),
     );
     label.addEventListener("dblclick", (event) => {
       event.stopPropagation();
@@ -73,10 +73,17 @@ export function createSessionTabs({ strip, end, mobileRow, app }) {
     return h(
       "div",
       {
-        class: ["session-tab", selected && "is-selected"],
+        class: ["tab", "is-" + session.status, selected && "is-selected"],
         role: "tab",
-        style: { "--tab-status": terminals.statusColor(session.status) },
+        tabIndex: 0,
+        "aria-selected": String(selected),
         onClick: () => activate(session),
+        onKeydown: (event) => {
+          if (event.key === "Enter" && event.target === event.currentTarget) activate(session);
+        },
+        onAuxclick: (event) => {
+          if (event.button === 1) terminals.closeSession(session);
+        },
         onContextmenu: (event) => {
           event.preventDefault();
           menu(session, event.clientX, event.clientY, label);
@@ -88,46 +95,22 @@ export function createSessionTabs({ strip, end, mobileRow, app }) {
     );
   }
 
-  function chip(session, inTerminals) {
-    const selected = inTerminals && session.id === terminals.state.activeId;
-    return h(
-      "button",
-      { type: "button", class: ["session-chip", selected && "is-selected"], onClick: () => activate(session) },
-      h(
-        "span",
-        {
-          class: "session-chip-close",
-          role: "button",
-          onClick: (event) => {
-            event.stopPropagation();
-            terminals.closeSession(session);
-          },
-        },
-        icon("close", 13),
-      ),
-      h("span", { class: "session-chip-label", text: session.label }),
-      session.hasUnseenOutput && !selected && h("span", { class: "output-dot" }),
-    );
-  }
+  let lastActive = null;
 
   function render() {
     if (renaming) return;
     const inTerminals = app.current() === "terminals";
-    const list = terminals.sessions;
-    strip.replaceChildren(...(list.length ? [h("span", { class: "titlebar-divider" }), ...list.map((s) => tab(s, inTerminals))] : []));
+    const scrollLeft = strip.scrollLeft;
+    strip.replaceChildren(...terminals.sessions.map((s) => tab(s, inTerminals)));
+    strip.scrollLeft = scrollLeft;
+    const active = inTerminals ? terminals.state.activeId : null;
+    if (active && active !== lastActive) strip.querySelector(".is-selected")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    lastActive = active;
+
     const open = terminals.state.snippetsOpen;
-    end.replaceChildren(
-      ...(inTerminals
-        ? [
-            h(
-              "button",
-              { type: "button", class: "titlebar-icon", "data-tip": open ? "Hide snippets panel" : "Show snippets panel", onClick: terminals.toggleSnippets },
-              icon(open ? "menu-open" : "menu", 17),
-            ),
-          ]
-        : []),
-    );
-    mobileRow.replaceChildren(...list.map((s) => chip(s, inTerminals)));
+    const toggle = iconButton({ icon: "code", size: 18, tooltip: open ? "Hide snippets" : "Show snippets", onClick: terminals.toggleSnippets });
+    toggle.setAttribute("aria-pressed", String(open));
+    end.replaceChildren(...(inTerminals ? [toggle] : []));
   }
 
   return { render };

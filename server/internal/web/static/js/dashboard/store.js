@@ -16,6 +16,8 @@ export const state = {
   payload: null,
   revision: 0,
   updatedAt: null,
+  checkedAt: null, // the last time the server answered
+  offline: false,
   blobBytes: 0,
   saving: false,
   error: null,
@@ -77,13 +79,27 @@ export async function unlock(rawKey) {
   await refresh(true);
   setInterval(() => {
     if (pendingWrites === 0 && document.visibilityState === "visible") {
-      refresh(false).catch(() => {});
+      check().catch(() => {});
     }
   }, POLL_INTERVAL);
 }
 
+// Looks for changes from other devices and remembers whether the server could be reached.
+export async function check() {
+  try {
+    await refresh(false);
+  } catch (err) {
+    state.offline = true;
+    emit("status");
+    throw err;
+  }
+  emit("status");
+}
+
 export async function refresh(force) {
   const remote = await api.get("/api/sync");
+  state.checkedAt = new Date().toISOString();
+  state.offline = false;
   const revision = remote.revision || 0;
   if (!force && state.payload && revision === state.revision) {
     return false;
@@ -114,7 +130,8 @@ export function mutate(change) {
           const result = await api.post("/api/sync", { revision: state.revision, blob });
           state.payload = next;
           state.revision = result.revision;
-          state.updatedAt = new Date().toISOString();
+          state.updatedAt = state.checkedAt = new Date().toISOString();
+          state.offline = false;
           state.blobBytes = Math.floor((blob.length * 3) / 4);
           await loadVaultKey();
           return;

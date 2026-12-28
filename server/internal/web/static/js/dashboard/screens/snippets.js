@@ -1,18 +1,17 @@
-import { h, icon, isTouch, toDate, uuid } from "../dom.js";
-import { enableBandSelection } from "../selection.js";
+import { h, icon, toDate, uuid } from "../dom.js";
 import * as terminals from "../ssh/sessions.js";
 import * as store from "../store.js";
 import {
-  button, cardAction, confirmDialog, copyToClipboard, emptyState, noResults, openDialog, openPanel, panelHeader,
-  panelLayout, showMenu, snackbar, textField,
+  button, confirmDialog, copyToClipboard, emptyState, iconButton, noResults, openDialog, openPanel, panelHeader, panelLayout,
+  showMenu, snackbar, textField,
 } from "../ui.js";
-import { card, gap, grid, markSelected, modKey, replaceKeepingScroll, searchBox, tile, trackHover } from "./common.js";
+import { gap, moreButton, multiSelect, onRightClick, openMenu, page, plural, replaceKeepingScroll, searchBox, tile, trackHover } from "./common.js";
 
 const SORTS = [
-  { value: "alphaAsc", label: "A-z" },
-  { value: "alphaDesc", label: "Z-a" },
-  { value: "newest", label: "Newest to oldest" },
-  { value: "oldest", label: "Oldest to newest" },
+  { value: "newest", label: "Newest first" },
+  { value: "oldest", label: "Oldest first" },
+  { value: "alphaAsc", label: "Name, A to Z" },
+  { value: "alphaDesc", label: "Name, Z to A" },
 ];
 
 function compare(sort) {
@@ -33,79 +32,45 @@ function compare(sort) {
 export function createSnippetsScreen(app) {
   let query = "";
   let sort = "newest";
-  let visible = false;
   let panel = null;
-  const multi = new Set();
 
-  const search = searchBox("Search snippets...", (value) => {
+  const search = searchBox("Search snippets", (value) => {
     query = value;
     render();
   });
   const sortButton = button({
     variant: "outlined",
-    icon: "sort",
-    label: "Sort",
-    size: "toolbar",
+    size: "small",
+    className: "sort-btn",
+    label: SORTS[0].label,
     onClick: () =>
       showMenu({
         anchor: sortButton,
         items: SORTS.map((option) => ({
-          render: () => [
-            h("span", { class: "menu-lead" }, option.value === sort ? icon("check", 16) : null),
-            h("span", { class: "menu-label", text: option.label }),
-          ],
+          icon: option.value === sort ? "check" : null,
+          className: option.value === sort ? null : "is-indented",
+          label: option.label,
           onSelect: () => {
             sort = option.value;
+            sortButton.querySelector(".btn-label").textContent = option.label;
             render();
           },
         })),
       }),
   });
-  const toolbar = h(
-    "div",
-    { class: "toolbar" },
-    search.el,
-    h("div", { class: "toolbar-actions is-wide" }, button({ icon: "code", label: "New snippet", size: "toolbar", onClick: () => openEditor(null) }), sortButton),
-  );
-  const scroll = h("div", { class: "scroll" });
-  const body = h("div", { class: "screen-body" }, scroll);
-  const el = h("section", { class: "screen" }, toolbar, body);
-  const hover = trackHover(scroll);
-
-  enableBandSelection(scroll, {
-    layer: body,
-    getSelected: () => multi,
-    onChange: (next) => {
-      multi.clear();
-      next.forEach((key) => multi.add(key));
-      refreshSelection();
-    },
-    onEmptyClick: () => {
-      if (multi.size === 0) return;
-      multi.clear();
-      refreshSelection();
-    },
+  sortButton.setAttribute("aria-label", "Sort snippets");
+  sortButton.append(icon("keyboard-arrow-down", 16));
+  const view = page({
+    title: "Snippets",
+    sub: "Commands you can send to a terminal",
+    actions: button({ icon: "add", iconSize: 18, label: "New snippet", onClick: () => openEditor(null) }),
+    tools: [search.el, sortButton],
   });
-
-  function refreshSelection() {
-    markSelected(scroll, (key) => multi.has(key));
-    syncSelectionBar();
-  }
-
-  function syncSelectionBar() {
-    if (!visible || multi.size === 0) {
-      app.selectionBar.hide();
-      return;
-    }
-    app.selectionBar.show({
-      count: multi.size,
-      actions: [{ icon: "delete-outline", label: "Delete", danger: true, onClick: deleteSelection }],
-      onClose: () => {
-        multi.clear();
-        refreshSelection();
-      },
-    });
-  }
+  const hover = trackHover(view.scroll);
+  const select = multiSelect(view, app, {
+    isMarked: (key) => panel?.targetId === key,
+    actions: () => [{ icon: "delete-outline", label: "Delete", danger: true, onClick: deleteSelection }],
+  });
 
   function render() {
     const snippets = store.data().snippets;
@@ -120,67 +85,82 @@ export function createSnippetsScreen(app) {
         emptyState({
           icon: "code",
           title: "No snippets yet",
-          message: "Save reusable commands and run or paste them into any terminal session with one click.",
-          roomy: true,
-          action: button({ icon: "code", label: "New snippet", size: "toolbar", onClick: () => openEditor(null) }),
+          message: "Save commands you use often and run them in any open session with one click.",
+          action: button({ icon: "add", iconSize: 18, label: "New snippet", onClick: () => openEditor(null) }),
         }),
       ];
     } else if (filtered.length === 0) {
-      nodes = [noResults("No snippets match your search")];
+      nodes = [noResults("Nothing matches your search")];
     } else {
-      nodes = [grid(filtered.map(snippetCard), { rowHeight: 60, padding: "top" })];
+      nodes = [h("div", { class: "snippets" }, filtered.map(snippetCard))];
     }
-    replaceKeepingScroll(scroll, nodes);
-    syncSelectionBar();
+    replaceKeepingScroll(view, nodes);
+    select.redrawn(filtered.map((s) => s.id));
   }
 
   function snippetCard(snippet) {
-    return card({
-      key: snippet.id,
-      selected: multi.has(snippet.id),
-      tooltip: snippet.command,
-      tile: tile("code"),
-      title: snippet.title,
-      sub: (snippet.command || "").replace(/\n/g, " "),
-      action: cardAction({ icon: "edit-outlined", size: 14, tooltip: "Edit snippet", onClick: () => openEditor(snippet) }),
-      actionOnTouch: true,
-      onClick: (event) => {
-        if (modKey(event)) {
-          if (multi.has(snippet.id)) multi.delete(snippet.id);
-          else multi.add(snippet.id);
-        } else if (multi.size > 0) {
-          multi.clear();
-        } else if (isTouch) {
-          openEditor(snippet);
-        }
-        refreshSelection();
+    const open = (at) => snippetMenu(snippet, at);
+    const stop = (el) => {
+      el.addEventListener("click", (event) => event.stopPropagation());
+      return el;
+    };
+    const card = h(
+      "article",
+      { class: "snippet-card", dataset: { key: snippet.id }, onClick: select.click(snippet.id, () => openEditor(snippet)) },
+      h("h3", { class: "ellipsis", text: snippet.title }),
+      h("pre", { text: snippet.command }),
+      h(
+        "div",
+        { class: "snippet-foot" },
+        stop(button({ size: "small", icon: "play-arrow", iconSize: 15, label: "Run", tooltip: "Run in the open session", onClick: () => app.runSnippet(snippet) })),
+        stop(button({ variant: "outlined", size: "small", label: "Copy", onClick: () => copyToClipboard(snippet.command, "Command copied") })),
+        h("span", { class: "spacer" }),
+        stop(iconButton({ icon: "edit-outlined", size: 17, tooltip: "Edit", onClick: () => openEditor(snippet) })),
+        moreButton(snippet.title, open),
+      ),
+    );
+    return onRightClick(card, open);
+  }
+
+  function snippetMenu(snippet, at) {
+    openMenu(at, [
+      { icon: "play-arrow", label: "Run", onSelect: () => app.runSnippet(snippet) },
+      {
+        icon: "playlist-play",
+        label: "Run in all sessions",
+        onSelect: () => {
+          const count = terminals.runAll(snippet.command);
+          snackbar(count ? `Sent to ${plural(count, "session")}` : "No open sessions", 2000);
+        },
       },
-      onMenu: (x, y) =>
-        showMenu({
-          x,
-          y,
-          items: [
-            { icon: "edit-outlined", label: "Edit", onSelect: () => openEditor(snippet) },
-            { icon: "playlist-play", label: "Run in all tabs", onSelect: () => terminals.runAll(snippet.command) === 0 && snackbar("No connected terminals", 2000) },
-            { icon: "content-paste", label: "Paste", onSelect: () => snackbar(terminals.paste(snippet.command) ? "Pasted into the active terminal" : "No connected terminal to paste into", 2000) },
-            { icon: "copy-outlined", label: "Copy", onSelect: () => copyToClipboard(snippet.command, "Command copied to clipboard") },
-            { icon: "visibility-outlined", label: "View more", onSelect: () => viewMore(snippet) },
-            { icon: "delete-outline", label: "Remove", danger: true, onSelect: () => deleteSnippet(snippet) },
-          ],
-        }),
-    });
+      {
+        icon: "content-paste",
+        label: "Paste without running",
+        onSelect: () => {
+          if (terminals.paste(snippet.command)) app.go("terminals");
+          else snackbar("No open sessions", 2000);
+        },
+      },
+      { icon: "content-copy-outlined", label: "Copy", onSelect: () => copyToClipboard(snippet.command, "Command copied") },
+      { icon: "visibility-outlined", label: "View full command", onSelect: () => viewMore(snippet) },
+      { icon: "edit-outlined", label: "Edit", onSelect: () => openEditor(snippet) },
+      select.menuItem(snippet.id),
+      "divider",
+      { icon: "delete-outline", label: "Delete", danger: true, onSelect: () => deleteSnippet(snippet) },
+    ]);
   }
 
   function viewMore(snippet) {
     openDialog({
-      title: [icon("code", 18), h("span", { class: "ellipsis", text: snippet.title })],
-      content: h("div", { class: "snippet-view", text: snippet.command }),
+      title: h("span", { class: "ellipsis", text: snippet.title }),
+      width: "560px",
+      content: h("pre", { class: "snippet-view", text: snippet.command }),
       actions: [
         {
           label: "Copy",
-          icon: "copy-outlined",
+          icon: "content-copy-outlined",
           onClick: (close) => {
-            copyToClipboard(snippet.command, "Command copied to clipboard");
+            copyToClipboard(snippet.command, "Command copied");
             close();
           },
         },
@@ -198,31 +178,30 @@ export function createSnippetsScreen(app) {
   }
 
   async function deleteSelection() {
-    const ids = [...multi];
+    const ids = [...select.picked];
     if (ids.length === 0) return;
-    const confirmed = await confirmDialog({ title: "Delete snippets?", message: `Delete ${ids.length} snippet(s)? This cannot be undone.` });
+    const confirmed = await confirmDialog({ title: "Delete snippets?", message: `Delete ${plural(ids.length, "snippet")}? This cannot be undone.` });
     if (!confirmed) return;
     await app.save((d) => {
       d.snippets = d.snippets.filter((s) => !ids.includes(s.id));
     });
-    multi.clear();
-    render();
   }
 
   function openEditor(snippet) {
     panel?.close();
-    panel = openPanel(el, {
-      width: 320,
+    panel = openPanel(view.el, {
       build: (p) => snippetForm(app, p, snippet),
       onClose: () => {
         panel = null;
+        select.sync();
       },
     });
     panel.targetId = snippet?.id ?? null;
+    select.sync();
   }
 
   return {
-    el,
+    el: view.el,
     update() {
       render();
       if (panel?.targetId && !store.data().snippets.some((s) => s.id === panel.targetId)) {
@@ -230,13 +209,10 @@ export function createSnippetsScreen(app) {
       }
     },
     show() {
-      visible = true;
+      select.show();
       render();
     },
-    hide() {
-      visible = false;
-      multi.clear();
-    },
+    hide: select.hide,
     editHovered() {
       const snippet = store.data().snippets.find((s) => s.id === hover.key);
       if (snippet) openEditor(snippet);
@@ -246,20 +222,23 @@ export function createSnippetsScreen(app) {
 }
 
 function snippetForm(app, panel, snippet) {
-  const title = textField({ label: "Title", value: snippet?.title, autofocus: true });
+  const title = textField({ label: "Name", optional: true, hint: "Disk usage", value: snippet?.title, autofocus: true });
   const command = textField({
     label: "Command",
-    hint: 'e.g. docker ps --format "table {{.Names}}"',
+    hint: "df -h | sort -k5 -r",
     multiline: true,
-    rows: 10,
+    rows: 14,
     mono: true,
-    className: "is-mono-large",
     value: snippet?.command,
+    onInput: () => command.setError(null),
   });
 
   async function save() {
     const text = command.value.trim();
-    if (!text) return;
+    if (!text) {
+      command.setError("Enter a command");
+      return;
+    }
     let name = title.value.trim();
     if (!name) {
       const firstLine = text.split("\n")[0].trim();
@@ -278,16 +257,15 @@ function snippetForm(app, panel, snippet) {
   }
 
   return panelLayout({
-    children: [
-      panelHeader({ title: snippet ? "Edit snippet" : "New snippet", onClose: () => panel.close() }),
-      title.el,
-      gap(12),
-      command.el,
+    header: panelHeader({ tile: tile("code"), title: snippet ? "Edit snippet" : "New snippet", subtitle: "Run it in any open session", onClose: () => panel.close() }),
+    children: [h("section", { class: "step" }, title.el, gap(12), command.el)],
+    footer: [
+      button({ variant: "outlined", label: "Cancel", onClick: () => panel.close() }),
+      button({ label: "Save snippet", block: true, onClick: save }),
     ],
-    footer: button({ icon: "check", label: "Save snippet", block: true, className: "btn-h32", onClick: save }),
   });
 }
 
 export function openSnippetPanel(host, app, snippet) {
-  return openPanel(host, { width: 320, build: (panel) => snippetForm(app, panel, snippet) });
+  return openPanel(host, { build: (panel) => snippetForm(app, panel, snippet) });
 }

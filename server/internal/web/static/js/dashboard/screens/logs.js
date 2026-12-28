@@ -1,79 +1,77 @@
-import { fmt, h, icon, toDate } from "../dom.js";
+import { fmt, h, toDate } from "../dom.js";
 import * as store from "../store.js";
-import { button, confirmDialog, emptyState, snackbar } from "../ui.js";
-import { replaceKeepingScroll } from "./common.js";
+import { button, confirmDialog, emptyState, iconButton, noResults, snackbar } from "../ui.js";
+import { filterChips, listBox, listRow, page, plural, replaceKeepingScroll, searchBox, tile } from "./common.js";
 
 const PAGE_SIZE = 50;
 
 export function createLogsScreen(app) {
-  let tab = "sessions";
+  let query = "";
   let shown = PAGE_SIZE;
+  let total = 0;
 
-  const tabButton = (id, label) =>
-    h("button", {
-      type: "button",
-      class: "logs-tab",
-      text: label,
-      dataset: { tab: id },
-      onClick: () => {
-        tab = id;
-        render();
-      },
-    });
-  const tabs = [tabButton("sessions", "Sessions"), tabButton("tunnels", "Tunnels")];
-  const count = h("span", { class: "logs-count" });
-  const clear = button({ variant: "text", danger: true, icon: "delete-sweep-outlined", iconSize: 15, label: "Clear logs", onClick: clearLogs });
-  const bar = h("div", { class: "logs-bar" }, tabs, h("div", { class: "logs-bar-end" }, clear, count));
-  const scroll = h("div", { class: "scroll" });
-  const el = h("section", { class: "screen logs-screen" }, bar, h("div", { class: "screen-body" }, scroll));
+  const reset = () => {
+    shown = PAGE_SIZE;
+    render();
+  };
+  const search = searchBox("Search logs", (value) => {
+    query = value;
+    reset();
+  });
+  const filter = filterChips({
+    options: [
+      { value: "all", label: "All" },
+      { value: "active", label: "Active" },
+      { value: "ended", label: "Ended" },
+    ],
+    value: "all",
+    onChange: reset,
+  });
+  const clear = button({ variant: "outlined", label: "Clear logs", onClick: clearLogs });
+  const view = page({ title: "Logs", actions: clear, tools: [search.el, filter.el] });
 
-  scroll.addEventListener("scroll", () => {
-    const total = store.data().sessionLogs.length;
-    if (tab === "sessions" && shown < total && scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 300) {
+  view.scroll.addEventListener("scroll", () => {
+    if (shown < total && view.scroll.scrollTop + view.scroll.clientHeight >= view.scroll.scrollHeight - 300) {
       shown += PAGE_SIZE;
       render();
     }
   });
 
-  const sortedLogs = () =>
-    [...store.data().sessionLogs].sort((a, b) => (toDate(b.connectedAt)?.getTime() ?? 0) - (toDate(a.connectedAt)?.getTime() ?? 0));
+  const isActive = (log) => log.disconnectedAt == null;
+  const findHost = (log) => store.data().hosts.find((host) => host.address === log.address && (!host.username || host.username === log.username));
 
   function render() {
-    for (const button of tabs) {
-      button.classList.toggle("is-selected", button.dataset.tab === tab);
-    }
-    const logs = sortedLogs();
-    count.textContent = tab === "sessions" ? `${logs.length} total` : "0 recent";
+    const all = store.data().sessionLogs;
+    const q = query.trim().toLowerCase();
+    const logs = all
+      .filter((log) => filter.value === "all" || isActive(log) === (filter.value === "active"))
+      .filter((log) => !q || `${log.username}@${log.address} ${findHost(log)?.name ?? ""}`.toLowerCase().includes(q))
+      .sort((a, b) => (toDate(b.connectedAt)?.getTime() ?? 0) - (toDate(a.connectedAt)?.getTime() ?? 0));
+    total = logs.length;
+    clear.disabled = all.length === 0;
+    view.setSub(all.length ? `${plural(all.length, "session")}, newest first` : "When you connected and for how long");
 
     let nodes;
-    if (tab === "tunnels") {
-      nodes = [
-        emptyState({
-          icon: "lan-outlined",
-          title: "No tunnel events yet",
-          message: "Tunnel starts, stops and errors are recorded here — including the full error message and stack trace when a tunnel fails.",
-          roomy: true,
-        }),
-      ];
-    } else if (logs.length === 0) {
+    if (all.length === 0) {
       nodes = [
         emptyState({
           icon: "receipt-long-outlined",
-          title: "No sessions logged yet",
-          message: "Every SSH connection is recorded here with its connect and disconnect times.",
-          roomy: true,
+          title: "No sessions yet",
+          message: "Every connection is written down here with its start, end and duration.",
         }),
       ];
+    } else if (logs.length === 0) {
+      nodes = [noResults(q ? "Nothing matches your search" : "Nothing here")];
     } else {
-      const list = h("div", { class: "logs-list" }, logs.slice(0, shown).map(logTile));
+      nodes = [listBox(logs.slice(0, shown).map(row), "logs-list")];
       if (shown < logs.length) {
-        list.append(
+        nodes.push(
           h(
             "div",
             { class: "logs-more" },
             button({
-              variant: "text",
-              label: "Load more",
+              variant: "outlined",
+              label: "Show more",
               onClick: () => {
                 shown += PAGE_SIZE;
                 render();
@@ -82,53 +80,41 @@ export function createLogsScreen(app) {
           ),
         );
       }
-      nodes = [list];
     }
-    replaceKeepingScroll(scroll, nodes);
+    replaceKeepingScroll(view, nodes);
   }
 
-  function logTile(log) {
-    const active = log.disconnectedAt == null;
-    const badge = () => h("span", { class: "badge-active", text: "ACTIVE" });
-    const details = () => {
-      const duration = toDate(log.disconnectedAt) - toDate(log.connectedAt);
-      return [
-        h("span", { class: "log-line", text: `Disconnected ${fmt.second(log.disconnectedAt)}` }),
-        h("span", { class: "log-line is-duration", text: `Duration ${fmt.duration(duration)}` }),
-      ];
-    };
-    return h(
-      "div",
-      { class: "log-tile" },
-      h("div", { class: ["log-icon", active && "is-active"] }, icon(active ? "link" : "link-off", 16)),
-      h(
-        "div",
-        { class: "log-main" },
-        h("div", { class: "log-title-row" }, h("span", { class: "log-title", text: `${log.username}@${log.address}` }), active && badge()),
-        h("span", { class: "log-line", text: `Connected ${fmt.second(log.connectedAt)}${active ? " — still connected" : ""}` }),
-        !active && h("div", { class: "log-extra" }, details()),
-      ),
-      active ? h("div", { class: "log-side" }, badge()) : h("div", { class: "log-side" }, details()),
-    );
+  function row(log) {
+    const active = isActive(log);
+    const host = findHost(log);
+    const login = `${log.username}@${log.address}`;
+    return listRow({
+      tile: tile("terminal", null, true),
+      title: host?.name ?? log.address,
+      sub: login,
+      tooltip: active ? `Connected ${fmt.second(log.connectedAt)}` : `Connected ${fmt.second(log.connectedAt)}\nEnded ${fmt.second(log.disconnectedAt)}`,
+      cells: [
+        h("span", { class: active ? "pill is-ok" : "pill", text: active ? "Active" : "Ended" }),
+        h("span", { text: fmt.minute(log.connectedAt) }),
+        h("span", { text: active ? "" : fmt.duration(toDate(log.disconnectedAt) - toDate(log.connectedAt)) }),
+      ],
+      actions: host && iconButton({ icon: "terminal", size: 17, tooltip: `Connect to ${host.name}`, onClick: () => app.connect(host) }),
+    });
   }
 
   async function clearLogs() {
-    if (tab === "tunnels") {
-      snackbar("Tunnel logs are kept on the device that ran the tunnel.");
-      return;
-    }
-    const total = store.data().sessionLogs.length;
+    const count = store.data().sessionLogs.length;
     const confirmed = await confirmDialog({
-      title: "Clear session logs?",
-      message: total === 0 ? "All logged sessions will be removed. This cannot be undone." : `Remove all ${total} logged session(s)? This cannot be undone.`,
+      title: "Clear logs?",
+      message: `Remove ${count === 1 ? "the logged session" : `all ${count} logged sessions`}? This cannot be undone.`,
       confirmLabel: "Clear",
     });
     if (!confirmed) return;
     const ok = await app.save((d) => {
       d.sessionLogs = [];
     });
-    if (ok) snackbar("Session logs cleared");
+    if (ok) snackbar("Logs cleared");
   }
 
-  return { el, update: render, show: render };
+  return { el: view.el, update: render, show: render };
 }

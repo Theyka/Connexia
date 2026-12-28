@@ -39,10 +39,9 @@ export function activeSession() {
   return sessions.find((s) => s.id === state.activeId) || null;
 }
 
-export function statusColor(status) {
-  if (status === "connected") return "var(--success)";
-  if (status === "connecting" || status === "verifying") return "var(--warning)";
-  return "var(--danger)";
+// The ids of saved hosts that have an open connection right now.
+export function connectedHostIds() {
+  return new Set(sessions.filter((s) => s.status === "connected").map((s) => s.request.hostId));
 }
 
 export function setActive(id) {
@@ -180,7 +179,12 @@ async function createTerminal(session) {
     session.resizeTimer = setTimeout(() => session.ssh?.resize(cols, rows), 60);
   });
   term.attachCustomKeyEventHandler((event) => handleKey(session, event));
-  new ResizeObserver(() => fitSession(session)).observe(session.el);
+  // Wait until the size settles: the sidebar slides, and every new size is sent to the server.
+  let settle = 0;
+  new ResizeObserver(() => {
+    clearTimeout(settle);
+    settle = setTimeout(() => fitSession(session), 60);
+  }).observe(session.el);
   fitSession(session);
 }
 

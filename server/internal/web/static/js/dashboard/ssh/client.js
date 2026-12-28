@@ -1,5 +1,5 @@
 import { sessionToken } from "../api.js";
-import { h, icon } from "../dom.js";
+import { h } from "../dom.js";
 import * as store from "../store.js";
 import { openDialog, textField } from "../ui.js";
 import { loadSSH } from "./runtime.js";
@@ -100,12 +100,11 @@ export function askAnswers(label, name, instruction, questions, echos) {
   );
   return openDialog({
     title: name || `Sign in to ${label}`,
-    className: "prompt-dialog",
     content: h(
       "div",
       { class: "stack" },
-      instruction && h("div", { class: "prompt-text", text: instruction }),
-      fields.map((field, i) => [i > 0 && h("div", { class: "sp-10" }), field.el]),
+      instruction && [h("p", { text: instruction }), h("div", { class: "sp-12" })],
+      fields.map((field, i) => [i > 0 && h("div", { class: "sp-12" }), field.el]),
     ),
     actions: [
       { label: "Cancel", value: null },
@@ -119,20 +118,19 @@ export function askAnswers(label, name, instruction, questions, echos) {
   }).then((answers) => answers ?? null);
 }
 
-export function promptCredentials(host, { message = "No saved credentials for this host. Enter them to connect.", confirmLabel = "Connect" } = {}) {
+export function promptCredentials(host, { message = "No sign-in is saved for this host. It is used once and not saved.", confirmLabel = "Connect" } = {}) {
   let connectButton = null;
-  const username = textField({ label: "Username", value: host.username || "", autofocus: !host.username });
-  const password = textField({ label: "Password", type: "password", autofocus: Boolean(host.username), onEnter: () => connectButton?.click() });
+  const username = textField({ label: "Username", hint: "root", value: host.username || "", autofocus: !host.username });
+  const password = textField({ label: "Password", reveal: true, autofocus: Boolean(host.username), onEnter: () => connectButton?.click() });
   return openDialog({
-    title: h("div", { class: "prompt-title" }, icon("lock-outline", 24, "prompt-icon"), h("span", { text: `Credentials for ${host.name}` })),
-    className: "prompt-dialog",
+    title: `Sign in to ${host.name}`,
     content: h(
       "div",
       { class: "stack" },
-      h("div", { class: "prompt-text", text: message }),
+      h("p", { text: message }),
       h("div", { class: "sp-12" }),
       username.el,
-      h("div", { class: "sp-10" }),
+      h("div", { class: "sp-12" }),
       password.el,
     ),
     actions: [

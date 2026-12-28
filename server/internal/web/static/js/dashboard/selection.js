@@ -1,5 +1,5 @@
-import { h, icon, isTouch } from "./dom.js";
-import { button } from "./ui.js";
+import { h, isTouch } from "./dom.js";
+import { button, iconButton } from "./ui.js";
 
 export function createSelectionBar(host) {
   let bar = null;
@@ -20,7 +20,7 @@ export function createSelectionBar(host) {
             onClick: action.onClick,
           }),
         ),
-        h("button", { type: "button", class: "selection-close", "aria-label": "Clear selection", onClick: onClose }, icon("close", 16)),
+        iconButton({ icon: "close", size: 16, tooltip: "Clear selection", onClick: onClose }),
       );
       if (bar) bar.replaceWith(next);
       else host.append(next);

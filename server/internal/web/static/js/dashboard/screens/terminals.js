@@ -1,16 +1,18 @@
 import { h, icon } from "../dom.js";
 import * as store from "../store.js";
 import * as terminals from "../ssh/sessions.js";
-import { button, confirmDialog, copyToClipboard, showMenu, snackbar } from "../ui.js";
+import { button, confirmDialog, copyToClipboard, iconButton, showMenu, snackbar, textField } from "../ui.js";
+import { moreButton, onRightClick, openMenu, plural } from "./common.js";
 import { openSnippetPanel } from "./snippets.js";
 
 export function createTerminalsScreen(app) {
   const area = h("div", { class: "term-area" });
-  const sidebar = h("aside", { class: "term-snippets" });
-  const el = h("section", { class: "screen term-screen" }, h("div", { class: "term-row" }, area, sidebar));
+  const sidebar = h("aside", { class: "term-snippets", "aria-label": "Snippets" });
+  const el = h("section", { class: "screen term-screen" }, area, sidebar);
   const panes = new Map();
   const expanded = new Set();
   let snippetsKey = "";
+  let snippetQuery = "";
   let lastWheelZoom = 0;
 
   area.addEventListener(
@@ -37,8 +39,8 @@ export function createTerminalsScreen(app) {
         x: event.clientX,
         y: event.clientY,
         items: [
-          { icon: "copy-outlined", iconSize: 15, label: "Copy", onSelect: () => terminals.copySelection(session) },
-          { icon: "content-paste", iconSize: 15, label: "Paste", onSelect: () => terminals.pasteClipboard(session) },
+          { icon: "content-copy-outlined", label: "Copy", onSelect: () => terminals.copySelection(session) },
+          { icon: "content-paste", label: "Paste", onSelect: () => terminals.pasteClipboard(session) },
         ],
       });
     });
@@ -71,14 +73,14 @@ export function createTerminalsScreen(app) {
   }
 
   function overlayFor(session, seconds) {
-    const cover = (child) => h("div", { class: "term-cover" }, child);
+    const cover = (...children) => h("div", { class: "term-cover" }, h("div", { class: "term-message" }, children));
     const retryBanner = () =>
       h(
         "div",
-        { class: "float-chip retry-banner" },
-        h("div", { class: "spinner is-tiny" }),
-        h("span", { text: `Reconnecting in ${seconds}s…` }),
-        h("button", { type: "button", class: "retry-stop", "data-tip": "Stop reconnecting", onClick: () => terminals.stopAutoRetry(session) }, icon("close", 15)),
+        { class: "float-chip" },
+        h("div", { class: "spinner is-small" }),
+        h("span", { text: `Trying again in ${seconds} s` }),
+        button({ variant: "text", size: "small", label: "Stop", onClick: () => terminals.stopAutoRetry(session) }),
       );
     const { address, port } = session.request;
 
@@ -86,35 +88,31 @@ export function createTerminalsScreen(app) {
       case "connecting":
         return [
           cover(
-            h(
-              "div",
-              { class: "term-cover-center" },
-              h("div", { class: "spinner is-large" }),
-              h("div", { class: "term-cover-text", text: session.autoRetry ? "Reconnecting..." : "Connecting..." }),
-              button({ variant: "outlined", label: "Cancel", className: "term-cancel", onClick: () => terminals.closeSession(session) }),
-            ),
+            h("div", { class: "spinner is-large" }),
+            h("h2", { text: `${session.autoRetry ? "Reconnecting" : "Connecting"} to ${session.label}` }),
+            h("p", { text: `${address}:${port}` }),
+            button({ variant: "outlined", label: "Cancel", onClick: () => terminals.closeSession(session) }),
           ),
         ];
       case "verifying": {
         const pending = session.pendingHostKey;
         return [
-          cover(
+          h(
+            "div",
+            { class: "term-cover" },
             h(
               "div",
-              { class: "hostkey-card" },
-              h("div", { class: "hostkey-title" }, icon("shield-outlined", 22), h("span", { text: "Unknown host key" })),
-              h("div", {
-                class: "hostkey-text",
-                text: `The authenticity of ${address}:${port} cannot be established. This is the first time you connect to this host.`,
-              }),
-              h("div", { class: "hostkey-type", text: `Key type: ${pending?.keyType ?? "unknown"}` }),
-              h("div", { class: "hostkey-fingerprint", text: pending?.fingerprint ?? "" }),
-              h("div", { class: "hostkey-warning", text: "Continue only if you trust this host. An attacker could otherwise intercept your connection." }),
+              { class: "hostkey-card on-card" },
+              h("h2", { text: "Do you trust this server?" }),
+              h("p", { text: `This is the first time you connect to ${address}:${port}. If you know its fingerprint, check that it matches.` }),
+              h("span", { class: "tf-label", text: `Fingerprint, ${pending?.keyType ?? "unknown type"}` }),
+              h("code", { class: "hostkey-fingerprint", text: pending?.fingerprint ?? "" }),
+              h("p", { class: "note", text: "You are asked only once. Connexia warns you if the server looks different later." }),
               h(
                 "div",
-                { class: "hostkey-actions" },
-                button({ variant: "outlined", label: "Cancel", className: "btn-h32", onClick: () => terminals.resolveHostKey(session, false) }),
-                button({ label: "Connect", className: "btn-h32", onClick: () => terminals.resolveHostKey(session, true) }),
+                { class: "dialog-actions" },
+                button({ variant: "outlined", label: "Cancel", onClick: () => terminals.resolveHostKey(session, false) }),
+                button({ label: "Trust and connect", onClick: () => terminals.resolveHostKey(session, true) }),
               ),
             ),
           ),
@@ -123,12 +121,14 @@ export function createTerminalsScreen(app) {
       case "error":
         return [
           cover(
+            icon("error-outline", 40, "is-bad"),
+            h("h2", { text: `Could not connect to ${session.label}` }),
+            h("p", { text: session.error || "The connection failed" }),
             h(
               "div",
-              { class: "term-cover-center" },
-              icon("error-outline", 48, "term-error-icon"),
-              h("div", { class: "term-error-text", text: session.error || "Connection failed" }),
-              button({ icon: "refresh", label: "Reconnect", className: "btn-h32", onClick: () => terminals.reconnect(session) }),
+              { class: "pane-buttons" },
+              button({ variant: "outlined", label: "Close", onClick: () => terminals.closeSession(session) }),
+              button({ icon: "refresh", label: "Try again", onClick: () => terminals.reconnect(session) }),
             ),
           ),
           session.autoRetry && h("div", { class: "term-float" }, retryBanner()),
@@ -138,7 +138,7 @@ export function createTerminalsScreen(app) {
           h(
             "div",
             { class: "term-float" },
-            h("button", { type: "button", class: "float-chip", onClick: () => terminals.reconnect(session) }, icon("refresh", 14), h("span", { text: "Reconnect" })),
+            h("div", { class: "float-chip" }, h("span", { text: "Disconnected" }), button({ size: "small", icon: "refresh", iconSize: 15, label: "Reconnect", onClick: () => terminals.reconnect(session) })),
             session.autoRetry && retryBanner(),
           ),
         ];
@@ -147,67 +147,97 @@ export function createTerminalsScreen(app) {
     }
   }
 
-  const sideButton = (iconName, tooltip, onClick, disabled) =>
-    h(
-      "button",
-      {
-        type: "button",
-        class: "side-icon-btn",
-        "data-tip": tooltip,
-        disabled,
-        onClick: (event) => {
-          event.stopPropagation();
-          onClick();
-        },
-      },
-      icon(iconName, 15),
-    );
-
   function runSnippet(snippet) {
-    if (!terminals.run(snippet.command)) snackbar("No connected terminal to run in", 2000);
+    if (!terminals.run(snippet.command)) snackbar("This session is not connected", 2000);
   }
 
   function pasteSnippet(snippet) {
-    snackbar(terminals.paste(snippet.command) ? "Pasted into the active terminal" : "No connected terminal to paste into", 2000);
+    if (!terminals.paste(snippet.command)) snackbar("This session is not connected", 2000);
   }
 
   function toggleExpanded(snippet) {
-    if (expanded.has(snippet.id)) expanded.delete(snippet.id);
-    else expanded.add(snippet.id);
+    if (!expanded.delete(snippet.id)) expanded.add(snippet.id);
     renderSnippets();
   }
 
-  function snippetMenu(snippet, x, y) {
-    showMenu({
-      x,
-      y,
-      items: [
-        { icon: "play-arrow", label: "Run", onSelect: () => runSnippet(snippet) },
-        { icon: "edit-outlined", label: "Edit", onSelect: () => openSnippetPanel(el, app, snippet) },
-        {
-          icon: "playlist-play",
-          label: "Run in all tabs",
-          onSelect: () => {
-            if (terminals.runAll(snippet.command) === 0) snackbar("No connected terminals", 2000);
-          },
+  function snippetMenu(snippet, at) {
+    openMenu(at, [
+      { icon: "play-arrow", label: "Run", onSelect: () => runSnippet(snippet) },
+      {
+        icon: "playlist-play",
+        label: "Run in all sessions",
+        onSelect: () => {
+          const count = terminals.runAll(snippet.command);
+          snackbar(count ? `Sent to ${plural(count, "session")}` : "No open sessions", 2000);
         },
-        { icon: "content-paste", label: "Paste", onSelect: () => pasteSnippet(snippet) },
-        { icon: "copy-outlined", label: "Copy to clipboard", onSelect: () => copyToClipboard(snippet.command, "Command copied to clipboard") },
-        { icon: "visibility-outlined", label: "View more", onSelect: () => toggleExpanded(snippet) },
-        {
-          icon: "delete-outline",
-          label: "Delete",
-          danger: true,
-          onSelect: async () => {
-            const confirmed = await confirmDialog({ title: "Delete snippet?", message: `Delete "${snippet.title}"?` });
-            if (!confirmed) return;
-            app.save((d) => {
-              d.snippets = d.snippets.filter((s) => s.id !== snippet.id);
-            });
-          },
+      },
+      { icon: "content-paste", label: "Paste without running", onSelect: () => pasteSnippet(snippet) },
+      { icon: "content-copy-outlined", label: "Copy", onSelect: () => copyToClipboard(snippet.command, "Command copied") },
+      { icon: "edit-outlined", label: "Edit", onSelect: () => openSnippetPanel(el, app, snippet) },
+      "divider",
+      {
+        icon: "delete-outline",
+        label: "Delete",
+        danger: true,
+        onSelect: async () => {
+          const confirmed = await confirmDialog({ title: "Delete snippet?", message: `Delete "${snippet.title}"?` });
+          if (!confirmed) return;
+          app.save((d) => {
+            d.snippets = d.snippets.filter((s) => s.id !== snippet.id);
+          });
         },
-      ].map((item) => ({ ...item, iconSize: 15 })),
-    });
+      },
+    ]);
+  }
+
+  // The search box stays in place while the list below it is drawn again.
+  const snippetSearch = textField({
+    hint: "Search snippets",
+    prefixIcon: "search",
+    clearable: true,
+    className: "tf-search",
+    onInput: (value) => {
+      snippetQuery = value.trim().toLowerCase();
+      renderSnippets(true);
+    },
+  });
+  const snippetList = h("div", { class: "term-snippets-list" });
+  const zoomBar = h("div", { class: "term-zoom" });
+  sidebar.append(
+    h(
+      "div",
+      { class: "term-snippets-head" },
+      h("h2", { text: "Snippets" }),
+      iconButton({ icon: "add", size: 18, tooltip: "New snippet", onClick: () => openSnippetPanel(el, app, null) }),
+      iconButton({ icon: "close", size: 17, tooltip: "Hide snippets", onClick: terminals.toggleSnippets }),
+    ),
+    snippetSearch.el,
+    snippetList,
+    zoomBar,
+  );
+
+  function snippetRow(snippet) {
+    const open = expanded.has(snippet.id);
+    const menu = (at) => snippetMenu(snippet, at);
+    const row = h(
+      "article",
+      { class: "term-snippet" },
+      h("div", { class: "term-snippet-head" }, h("b", { class: "ellipsis", text: snippet.title }), moreButton(snippet.title, menu)),
+      h("pre", {
+        class: open ? "is-open" : null,
+        text: snippet.command,
+        "data-tip": open ? "Show less" : "Show the full command",
+        "data-tip-wait": "900",
+        onClick: () => toggleExpanded(snippet),
+      }),
+      h(
+        "div",
+        { class: "term-snippet-foot" },
+        button({ size: "small", icon: "play-arrow", iconSize: 15, label: "Run", onClick: () => runSnippet(snippet) }),
+        button({ variant: "outlined", size: "small", label: "Paste", tooltip: "Paste without running", onClick: () => pasteSnippet(snippet) }),
+      ),
+    );
+    return onRightClick(row, menu);
   }
 
   function renderSnippets(force) {
@@ -217,62 +247,29 @@ export function createTerminalsScreen(app) {
     if (!force && key === snippetsKey) return;
     snippetsKey = key;
 
-    const list = snippets.length
-      ? h(
-          "div",
-          { class: "term-snippets-list" },
-          snippets.map((snippet) => {
-            const open = expanded.has(snippet.id);
-            return h(
+    const shown = snippets.filter((s) => !snippetQuery || `${s.title}\n${s.command}`.toLowerCase().includes(snippetQuery));
+    snippetSearch.el.hidden = snippets.length === 0;
+    const top = snippetList.scrollTop;
+    snippetList.replaceChildren(
+      ...(snippets.length === 0
+        ? [
+            h(
               "div",
-              {
-                class: "snippet-row",
-                onClick: () => runSnippet(snippet),
-                onContextmenu: (event) => {
-                  event.preventDefault();
-                  snippetMenu(snippet, event.clientX, event.clientY);
-                },
-              },
-              h("div", { class: "snippet-row-title", text: snippet.title }),
-              !open && h("div", { class: "snippet-row-cmd", text: snippet.command.replace(/\n/g, " ") }),
-              h(
-                "div",
-                { class: "snippet-row-actions" },
-                sideButton("play-arrow", "Run in the active terminal", () => runSnippet(snippet)),
-                sideButton("content-paste", "Paste into the active terminal", () => pasteSnippet(snippet)),
-                sideButton(open ? "visibility-off-outlined" : "visibility-outlined", open ? "Collapse" : "View full command", () => toggleExpanded(snippet)),
-              ),
-              open && h("div", { class: "snippet-row-full", text: snippet.command, onClick: (event) => event.stopPropagation() }),
-            );
-          }),
-        )
-      : h(
-          "div",
-          { class: "term-snippets-empty" },
-          icon("code", 30),
-          h("div", { class: "term-snippets-empty-title", text: "No snippets yet" }),
-          h("div", { class: "term-snippets-empty-text", text: "Save reusable commands and send them to any terminal." }),
-          button({ variant: "text", icon: "add", iconSize: 15, label: "New snippet", onClick: () => openSnippetPanel(el, app, null) }),
-        );
-
-    sidebar.replaceChildren(
-      h(
-        "div",
-        { class: "term-snippets-head" },
-        icon("code", 16),
-        h("span", { class: "term-snippets-title", text: "Snippets" }),
-        sideButton("add", "New snippet", () => openSnippetPanel(el, app, null)),
-      ),
-      list,
-      h(
-        "div",
-        { class: "term-zoom" },
-        h("span", { class: "term-zoom-label", text: "Zoom" }),
-        h("span", { class: "term-zoom-hint", text: "Ctrl+wheel / Ctrl+= / Ctrl+-" }),
-        sideButton("remove", "Zoom out (Ctrl+-)", () => terminals.zoom(-1), size <= 8),
-        h("span", { class: "term-zoom-value", text: `${Math.round((size / 14) * 100)}%` }),
-        sideButton("add", "Zoom in (Ctrl+=)", () => terminals.zoom(1), size >= 28),
-      ),
+              { class: "term-snippets-empty" },
+              h("p", { text: "Save commands you use often and run them here with one click." }),
+              button({ icon: "add", label: "New snippet", onClick: () => openSnippetPanel(el, app, null) }),
+            ),
+          ]
+        : shown.length
+          ? shown.map(snippetRow)
+          : [h("p", { class: "note", text: "Nothing matches your search" })]),
+    );
+    snippetList.scrollTop = top;
+    zoomBar.replaceChildren(
+      h("span", { text: "Text size" }),
+      iconButton({ icon: "remove", size: 16, tooltip: "Smaller (Ctrl -)", disabled: size <= 8, onClick: () => terminals.zoom(-1) }),
+      h("button", { type: "button", class: "term-zoom-value", "data-tip": "Normal size (Ctrl 0)", text: `${Math.round((size / 14) * 100)}%`, onClick: () => terminals.zoom(0) }),
+      iconButton({ icon: "add", size: 16, tooltip: "Larger (Ctrl +)", disabled: size >= 28, onClick: () => terminals.zoom(1) }),
     );
   }
 

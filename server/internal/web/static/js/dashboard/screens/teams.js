@@ -1,13 +1,12 @@
 import { api } from "../api.js";
-import { fmt, h, icon } from "../dom.js";
-import { button, confirmDialog, iconButton, showMenu, snackbar } from "../ui.js";
+import { ago, fmt, h, icon } from "../dom.js";
+import { button, confirmDialog, emptyState, iconButton, showMenu, snackbar } from "../ui.js";
+import { heading, page, plural, tile } from "./common.js";
 
-function needsTeamCrypto(what) {
-  snackbar(`${what} needs the Connexia app: workspace keys are exchanged end-to-end encrypted, which the web dashboard doesn't do yet.`);
-}
+const ROLES = { owner: "Owner", admin: "Admin", member: "Member" };
 
 function roleChip(role) {
-  return h("span", { class: ["role-chip", "is-" + role], text: role });
+  return h("span", { class: ["pill", role === "owner" && "is-ok"], text: ROLES[role] ?? role });
 }
 
 export function createTeamsScreen(app) {
@@ -17,8 +16,7 @@ export function createTeamsScreen(app) {
   const expanded = new Set();
   const details = new Map();
 
-  const scroll = h("div", { class: "scroll" });
-  const el = h("section", { class: "screen" }, h("div", { class: "screen-body" }, scroll));
+  const view = page({ title: "Teams", sub: "Shared hosts, keys and snippets, encrypted end to end" });
 
   async function refresh() {
     loading = true;
@@ -48,30 +46,27 @@ export function createTeamsScreen(app) {
   }
 
   function render() {
-    const top = scroll.scrollTop;
-    scroll.replaceChildren(
-      h(
-        "div",
-        { class: "teams" },
-        h(
-          "div",
-          { class: "teams-head" },
-          h("div", { class: "teams-title", text: "Team workspaces" }),
-          button({ icon: "add", iconSize: 18, label: "New workspace", disabled: loading, onClick: () => needsTeamCrypto("Creating a workspace") }),
-        ),
-        h("div", { class: "sp-8" }),
-        h("div", {
-          class: "teams-text",
-          text: "Workspaces sync hosts, groups, keys and snippets across every member of the team. The data is end-to-end encrypted: the server stores only ciphertext and metadata-only audit events (who did what, never the data content).",
+    const top = view.scroll.scrollTop;
+    let nodes;
+    if (workspaces.length === 0 && loading) {
+      nodes = [h("div", { class: "loading" }, h("div", { class: "spinner" }))];
+    } else if (workspaces.length === 0 && !error) {
+      nodes = [
+        emptyState({
+          icon: "groups-outlined",
+          title: "No teams yet",
+          message: "Create a workspace in the Connexia app and invite people there. Once you are in one, you can manage its members here.",
         }),
-        h("div", { class: "sp-16" }),
-        error && h("div", { class: "error-banner" }, icon("error-outline", 18), h("span", { text: error })),
-        workspaces.length === 0 && !loading
-          ? h("div", { class: "teams-empty" }, icon("groups-outlined", 32), h("span", { text: "You have no workspaces yet. Create one to share hosts and keys with your team." }))
-          : workspaces.map(workspaceCard),
-      ),
-    );
-    scroll.scrollTop = top;
+      ];
+    } else {
+      nodes = [
+        error && h("div", { class: "banner is-bad" }, icon("error-outline", 18), h("span", { text: error })),
+        h("div", { class: "teams" }, workspaces.map(workspaceCard)),
+        h("p", { class: "note teams-note", text: "New workspaces, invitations and key changes are made in the Connexia app, because the keys are exchanged between the members' own devices." }),
+      ].filter(Boolean);
+    }
+    view.list.replaceChildren(...nodes);
+    view.scroll.scrollTop = top;
   }
 
   function workspaceCard(summary) {
@@ -80,7 +75,8 @@ export function createTeamsScreen(app) {
       "button",
       {
         type: "button",
-        class: "ws-header",
+        class: "team-head",
+        "aria-expanded": String(open),
         onClick: () => {
           if (open) {
             expanded.delete(summary.id);
@@ -91,58 +87,43 @@ export function createTeamsScreen(app) {
           }
         },
       },
-      icon("folder-outlined", 24, "ws-leading"),
+      tile("groups-outlined"),
       h(
         "span",
-        { class: "ws-text" },
-        h(
-          "span",
-          { class: "ws-title-row" },
-          h("span", { class: "ws-name", text: summary.name }),
-          roleChip(summary.role),
-          h("span", { class: "ws-members", text: `${summary.memberCount} member${summary.memberCount === 1 ? "" : "s"}` }),
-        ),
-        h("span", { class: "ws-sub", text: `Key v${summary.keyVersion} · created ${summary.createdAt ? fmt.day(summary.createdAt) : "recently"}` }),
+        { class: "card-text" },
+        h("b", { text: summary.name }),
+        h("small", { text: `${plural(summary.memberCount, "member")}, created ${summary.createdAt ? fmt.day(summary.createdAt) : "recently"}` }),
       ),
-      icon("expand-more", 24, open ? "ws-chevron is-open" : "ws-chevron"),
+      roleChip(summary.role),
+      icon("keyboard-arrow-down", 20, "team-chevron"),
     );
-    return h("div", { class: "ws-card" }, header, open && h("div", { class: "ws-body" }, workspaceDetail(summary.id)));
+    return h("article", { class: "team-card on-card" }, header, open && workspaceDetail(summary.id));
   }
 
   function workspaceDetail(id) {
     const state = details.get(id);
-    if (!state || state.loading) return h("div", { class: "loading ws-loading" }, h("div", { class: "spinner" }));
-    if (state.error) return h("div", { class: "ws-error", text: state.error });
+    if (!state || state.loading) return h("div", { class: "team-body loading" }, h("div", { class: "spinner" }));
+    if (state.error) return h("div", { class: "team-body note is-bad", text: state.error });
 
     const { detail, audit } = state;
-    const manager = detail.myRole === "owner" || detail.myRole === "admin";
     return h(
       "div",
-      { class: "stack" },
+      { class: "team-body" },
       h(
-        "div",
-        { class: "ws-actions" },
-        manager && button({ variant: "outlined", icon: "person-add", label: "Invite", onClick: () => needsTeamCrypto("Inviting a member") }),
-        h("span", { class: "ws-spacer" }),
+        "section",
+        {},
+        heading("Members", detail.members.length),
+        detail.members.map((member) => memberRow(detail, member)),
         detail.myRole === "owner" &&
-          button({ variant: "text", danger: true, icon: "delete-outline", label: "Delete", onClick: () => deleteWorkspace(detail) }),
+          button({ danger: true, size: "small", icon: "delete-outline", label: "Delete workspace", className: "team-delete", onClick: () => deleteWorkspace(detail) }),
       ),
-      h("div", { class: "sp-16" }),
-      h("div", { class: "ws-heading", text: "Members" }),
-      h("div", { class: "sp-4" }),
-      detail.members.map((member) => memberRow(detail, member)),
-      h("div", { class: "sp-16" }),
-      manager &&
-        h("div", {}, button({ variant: "text", icon: "vpn-key", label: "Rotate workspace key", onClick: () => needsTeamCrypto("Rotating the workspace key") })),
-      h("div", { class: "sp-16" }),
-      h("div", { class: "ws-divider" }),
-      h("div", { class: "sp-8" }),
-      h("div", { class: "ws-heading", text: "Audit log" }),
-      h("div", { class: "sp-4" }),
-      audit.length === 0
-        ? h("div", { class: "ws-muted", text: "No audit events yet." })
-        : audit.slice(0, 50).map(auditRow),
-      audit.length > 50 && h("div", { class: "ws-muted is-small", text: "Showing the 50 most recent events." }),
+      h(
+        "section",
+        {},
+        heading("Activity"),
+        audit.length === 0 ? h("p", { class: "note", text: "Nothing yet." }) : audit.slice(0, 50).map(auditRow),
+        audit.length > 50 && h("p", { class: "note", text: "Only the 50 newest entries are shown." }),
+      ),
     );
   }
 
@@ -151,28 +132,30 @@ export function createTeamsScreen(app) {
     const menuButton =
       canManage && member.role !== "owner"
         ? iconButton({
-            icon: "more-vert",
+            icon: "more-horiz",
             size: 18,
             onClick: (event) =>
               showMenu({
                 anchor: event.currentTarget,
                 items: [
-                  member.role !== "admin" && { icon: "admin-panel-settings-outlined", iconSize: 15, label: "Make admin", onSelect: () => setRole(detail, member, "admin") },
-                  member.role !== "member" && { icon: "person-outline", iconSize: 15, label: "Make member", onSelect: () => setRole(detail, member, "member") },
-                  { icon: "person-remove-outlined", iconSize: 15, label: "Remove", danger: true, onSelect: () => removeMember(detail, member) },
+                  member.role !== "admin" && { icon: "admin-panel-settings-outlined", label: "Make admin", onSelect: () => setRole(detail, member, "admin") },
+                  member.role !== "member" && { icon: "person-outline", label: "Make member", onSelect: () => setRole(detail, member, "member") },
+                  "divider",
+                  { icon: "person-remove-outlined", label: "Remove", danger: true, onSelect: () => removeMember(detail, member) },
                 ],
               }),
           })
         : null;
+    menuButton?.setAttribute("aria-label", "More for " + member.email);
     return h(
       "div",
       { class: "member-row" },
-      h("span", { class: "member-avatar", text: member.email ? member.email[0].toUpperCase() : "?" }),
+      h("span", { class: "avatar", text: member.email ? member.email[0].toUpperCase() : "?" }),
       h(
         "span",
-        { class: "stack member-text" },
-        h("span", { class: "member-email", text: member.email }),
-        h("span", { class: "member-joined", text: `Joined ${member.joinedAt ? fmt.day(member.joinedAt) : "recently"}` }),
+        { class: "card-text" },
+        h("b", { text: member.email }),
+        h("small", { text: `Joined ${member.joinedAt ? fmt.day(member.joinedAt) : "recently"}` }),
       ),
       roleChip(member.role),
       menuButton,
@@ -182,21 +165,9 @@ export function createTeamsScreen(app) {
   function auditRow(event) {
     return h(
       "div",
-      { class: "audit-row" },
-      icon(event.source === "server" ? "cloud-outlined" : "devices", 14),
-      h(
-        "span",
-        { class: "stack" },
-        h(
-          "span",
-          { class: "audit-text" },
-          h("b", { text: event.actorEmail || event.actorId }),
-          ` ${event.action}`,
-          event.target && h("span", { class: "audit-muted", text: ` ${event.target}` }),
-          event.revision > 0 && h("span", { class: "audit-muted", text: ` (rev ${event.revision})` }),
-        ),
-        h("span", { class: "audit-meta", text: `${fmt.second(event.createdAt)} · ${event.ip}` }),
-      ),
+      { class: "audit-row", "data-tip": `${fmt.second(event.createdAt)}\n${event.ip}`, "data-tip-wait": "600" },
+      h("span", { class: "audit-text" }, h("b", { text: event.actorEmail || event.actorId }), ` ${event.action}`, event.target && ` ${event.target}`, event.revision > 0 && ` (version ${event.revision})`),
+      h("span", { class: "audit-time", text: ago(event.createdAt) }),
     );
   }
 
@@ -233,5 +204,5 @@ export function createTeamsScreen(app) {
     refresh();
   }
 
-  return { el, show: refresh };
+  return { el: view.el, show: refresh };
 }

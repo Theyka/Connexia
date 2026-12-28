@@ -3,6 +3,7 @@
 <html lang="en">
 <head>
   {{template "pageHead" .}}
+  {{template "theme"}}
   <link rel="preload" href="/assets/fonts/Inter-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/assets/css/dashboard/base.css">
   <link rel="stylesheet" href="/assets/css/dashboard/shell.css">
@@ -15,17 +16,12 @@
   <script type="module" src="/assets/js/dashboard/main.js"></script>
 </head>
 <body class="app">
-  <header class="titlebar" id="titlebar"></header>
-  <div class="mobile-sessions" id="mobile-sessions"></div>
-  <nav class="mobilebar" id="mobilebar" aria-label="Sections"></nav>
-
-  <div class="shell">
-    <nav class="sidebar" aria-label="Sections">
-      <div class="sidebar-list" id="sidebar-list"></div>
-      <div class="sidebar-foot" id="sidebar-foot"></div>
-    </nav>
+  <nav class="sidebar" id="sidebar" aria-label="Sections"></nav>
+  <div class="main">
+    <header class="topbar" id="topbar"></header>
     <main class="content" id="content"></main>
   </div>
+  <nav class="bottombar" id="bottombar" aria-label="Sections"></nav>
 
   <noscript>The Connexia dashboard needs JavaScript.</noscript>
 </body>

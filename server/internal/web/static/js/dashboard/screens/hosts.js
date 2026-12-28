@@ -1,313 +1,385 @@
-import { h, icon, isTouch, osIconName, toDate, uuid } from "../dom.js";
-import { enableBandSelection } from "../selection.js";
+import { ago, h, icon, osIconName, toDate, uuid } from "../dom.js";
+import * as terminals from "../ssh/sessions.js";
 import * as store from "../store.js";
 import {
-  button, cardAction, checkboxTile, confirmDialog, emptyState, keySelectField, noResults,
-  openDialog, openPanel, panelHeader, panelLayout, sectionHeader, segmented, selectField, showMenu, textField,
+  button, checkboxTile, confirmDialog, emptyState, iconButton, keySelectField, noResults, openDialog, openPanel, panelHeader,
+  panelLayout, segmented, selectField, showMenu, switchTile, textField,
 } from "../ui.js";
 import {
-  card, colorFromInt, gap, grid, markSelected, modKey, replaceKeepingScroll, searchBox, sectionCard, tile, trackHover,
+  colorField, colorFromInt, filterChips, gap, heading, listBox, listRow, moreButton, moreOptions, multiSelect, onRightClick,
+  openMenu, page, plural, replaceKeepingScroll, searchBox, step, tile, trackHover,
 } from "./common.js";
 
 const hostKey = (id) => "h:" + id;
 const groupKey = (id) => "g:" + id;
+const idOf = (key) => key.slice(2);
 
 const AUTH_OPTIONS = [
-  { value: "password", label: "Password", icon: "key-outlined" },
+  { value: "password", label: "Password", icon: "lock-outline" },
   { value: "key", label: "Key", icon: "vpn-key-outlined" },
 ];
+const SORTS = [
+  { value: "used", label: "Last used" },
+  { value: "name", label: "Name" },
+  { value: "newest", label: "Newest first" },
+];
+const PROTOCOLS = { ssh: "SSH", telnet: "Telnet", rdp: "RDP", vnc: "VNC" };
 
 const NEW_HOST = { color: null, notes: "", favorite: false, lastConnected: null, os: null, workspaceId: null };
 const NEW_GROUP = { parentId: null, color: null, sortOrder: 0, workspaceId: null };
 
-function sortedHosts(hosts) {
-  const time = (host) => toDate(host.lastConnected)?.getTime() ?? -Infinity;
-  return hosts
-    .map((host, index) => ({ host, index }))
-    .sort((a, b) => time(b.host) - time(a.host) || a.index - b.index)
-    .map((entry) => entry.host);
+const protocolOf = (host) => host.protocol || "ssh";
+const loginOf = (host) => {
+  const port = Number(host.port) && Number(host.port) !== 22 && protocolOf(host) === "ssh" ? ":" + host.port : "";
+  return (host.username ? host.username + "@" : "") + host.address + port;
+};
+const groupSignIn = (group) => Boolean(group?.username || group?.keyId || group?.encryptedPassword);
+
+function sortHosts(hosts, sort) {
+  const byName = (a, b) => (a.name || "").localeCompare(b.name || "", undefined, { numeric: true, sensitivity: "base" });
+  if (sort === "name") return [...hosts].sort(byName);
+  if (sort === "newest") return [...hosts].reverse();
+  const time = (host) => toDate(host.lastConnected)?.getTime() ?? 0;
+  return [...hosts].sort((a, b) => time(b) - time(a) || byName(a, b));
+}
+
+function remembered(key, fallback) {
+  try {
+    return localStorage.getItem(key) || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function remember(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Storage is blocked: the choice lasts until the page reloads.
+  }
 }
 
 export function createHostsScreen(app) {
   let query = "";
-  let selectedId = null;
   let openGroupId = null;
-  let visible = false;
   let panel = null;
-  const multi = new Set();
+  let sort = remembered("cnx_hosts_sort", "used");
+  let layout = remembered("cnx_hosts_layout", "cards");
+  let connectedKey = "";
 
-  const search = searchBox("Search hosts, groups, addresses, tags...", (value) => {
+  const search = searchBox("Search hosts, addresses, tags", (value) => {
     query = value;
     render();
   });
-  const toolbar = h(
-    "div",
-    { class: "toolbar" },
-    search.el,
-    h(
-      "div",
-      { class: "toolbar-actions" },
-      button({ icon: "add", iconSize: 15, label: "New host", size: "toolbar", onClick: () => openHostEditor(null, openGroupId) }),
-      button({ variant: "outlined", icon: "create-new-folder-outlined", iconSize: 15, label: "New group", size: "toolbar", onClick: () => openGroupEditor(null) }),
-    ),
-  );
-  const breadcrumb = h("div", { class: "breadcrumb" });
-  const scroll = h("div", { class: "scroll" });
-  const body = h("div", { class: "screen-body" }, scroll);
-  const el = h("section", { class: "screen" }, toolbar, breadcrumb, body);
-  const hover = trackHover(scroll);
+  const filter = filterChips({ options: [{ value: "all", label: "All" }], value: "all", onChange: () => render() });
+  const actions = h("div", { class: "page-actions" });
+  const view = page({ title: "Hosts", actions, tools: [search.el, filter.el] });
+  const title = view.el.querySelector("h1");
+  const sub = view.el.querySelector(".page-sub");
+  const hover = trackHover(view.scroll);
 
-  const isCardSelected = (key) => multi.has(key) || (multi.size === 0 && key.slice(2) === selectedId);
-
-  enableBandSelection(scroll, {
-    layer: body,
-    getSelected: () => multi,
-    onChange: (next) => {
-      multi.clear();
-      next.forEach((key) => multi.add(key));
-      refreshSelection();
-    },
-    onEmptyClick: () => {
-      if (multi.size === 0) return;
-      multi.clear();
-      refreshSelection();
-    },
+  const select = multiSelect(view, app, {
+    isMarked: (key) => panel?.target != null && panel.target === key,
+    actions: () => [
+      { icon: "terminal", label: "Connect", onClick: selectedHosts().length > 0 ? () => connectHosts(selectedHosts()) : null },
+      { icon: "delete-outline", label: "Delete", danger: true, onClick: deleteSelection },
+    ],
   });
 
-  function refreshSelection() {
-    markSelected(scroll, isCardSelected);
-    syncSelectionBar();
-  }
-
-  function selectedHostIds() {
-    const ids = new Set();
-    for (const key of multi) {
-      if (key.startsWith("h:")) {
-        ids.add(key.slice(2));
-      } else {
-        for (const host of store.data().hosts) {
-          if (host.groupId === key.slice(2)) ids.add(host.id);
-        }
-      }
-    }
-    return ids;
+  function selectedHosts() {
+    return store.data().hosts.filter((host) => select.picked.has(hostKey(host.id)) || (host.groupId && select.picked.has(groupKey(host.groupId))));
   }
 
   function connectHosts(hosts) {
+    select.clear();
     for (const host of hosts) app.connect(host);
   }
 
-  function connectSelection() {
-    const ids = selectedHostIds();
-    connectHosts(store.data().hosts.filter((h) => ids.has(h.id)));
-  }
-
-  function syncSelectionBar() {
-    if (!visible || multi.size === 0) {
-      app.selectionBar.hide();
-      return;
-    }
-    app.selectionBar.show({
-      count: multi.size,
-      actions: [
-        { icon: "terminal", label: "Connect", onClick: selectedHostIds().size > 0 ? connectSelection : null },
-        { icon: "delete-outline", label: "Delete", danger: true, onClick: deleteSelection },
-      ],
-      onClose: () => {
-        multi.clear();
-        refreshSelection();
-      },
+  function toggleFavorite(host) {
+    app.save((data) => {
+      const row = data.hosts.find((entry) => entry.id === host.id);
+      if (row) row.favorite = !row.favorite;
     });
   }
 
-  function onTap(key, event, openOnTouch) {
-    if (modKey(event)) {
-      if (multi.has(key)) multi.delete(key);
-      else multi.add(key);
-    } else if (multi.size > 0) {
-      multi.clear();
-      selectedId = key.slice(2);
-    } else {
-      selectedId = key.slice(2);
-      if (isTouch && openOnTouch) openOnTouch();
-    }
-    refreshSelection();
+  function renderHead(openGroup, inGroup) {
+    const { hosts, groups } = store.data();
+    title.textContent = openGroup ? openGroup.name : "Hosts";
+    sub.replaceChildren(
+      ...(openGroup
+        ? [
+            h("button", { type: "button", class: "crumb", onClick: () => openFolder(null) }, icon("arrow-back", 15), "All hosts"),
+            ` · ${plural(inGroup.length, "host")}`,
+          ]
+        : [`${plural(hosts.length, "host")}${groups.length ? ` in ${plural(groups.length, "group")}` : ""}`]),
+    );
+    actions.replaceChildren(
+      openGroup && inGroup.length > 0 ? button({ variant: "outlined", label: "Connect to all", onClick: () => connectHosts(inGroup) }) : "",
+      openGroup
+        ? iconButton({ icon: "edit-outlined", size: 18, tooltip: "Edit group", onClick: () => openGroupEditor(openGroup) })
+        : button({ variant: "outlined", icon: "create-new-folder-outlined", iconSize: 17, label: "New group", onClick: () => openGroupEditor(null) }),
+      button({ icon: "add", iconSize: 18, label: "New host", onClick: () => openHostEditor(null, openGroupId) }),
+    );
   }
 
   function render() {
-    const data = store.data();
-    const hosts = sortedHosts(data.hosts);
-    const groups = data.groups;
-    const openGroup = openGroupId ? groups.find((g) => g.id === openGroupId) : null;
+    const { hosts, groups } = store.data();
+    const openGroup = openGroupId ? groups.find((group) => group.id === openGroupId) : null;
     if (!openGroup) openGroupId = null;
+    const inPlace = openGroup ? hosts.filter((host) => host.groupId === openGroupId) : hosts;
+    renderHead(openGroup, inPlace);
 
-    breadcrumb.hidden = !openGroup;
-    if (openGroup) {
-      breadcrumb.replaceChildren(
-        h("button", { type: "button", class: "breadcrumb-back", onClick: () => openFolder(null) }, icon("arrow-back-ios-new", 13), h("span", { text: "Groups" })),
-        icon("chevron-right", 16, "breadcrumb-chevron"),
-        h("span", { class: "breadcrumb-name", text: openGroup.name }),
-      );
-    }
+    const protocols = [...new Set(hosts.map(protocolOf))];
+    filter.set([
+      { value: "all", label: "All" },
+      { value: "favorites", label: "Favorites" },
+      ...(protocols.length > 1 ? Object.keys(PROTOCOLS).filter((p) => protocols.includes(p)).map((p) => ({ value: p, label: PROTOCOLS[p] })) : []),
+    ]);
 
     const q = query.trim().toLowerCase();
-    const searching = q !== "";
-    const matches = (value) => (value || "").toLowerCase().includes(q);
-    const filtered = hosts.filter(
-      (host) =>
-        (!openGroupId || host.groupId === openGroupId) &&
-        (!searching || matches(host.name) || matches(host.address) || matches(host.username) || matches(host.tags)),
+    const has = (...values) => values.some((value) => (value || "").toLowerCase().includes(q));
+    const list = sortHosts(
+      inPlace.filter(
+        (host) =>
+          (filter.value === "all" || (filter.value === "favorites" ? host.favorite : protocolOf(host) === filter.value)) &&
+          (!q || has(host.name, host.address, host.username, host.tags, host.notes, groups.find((group) => group.id === host.groupId)?.name)),
+      ),
+      sort,
     );
-    const counts = new Map();
-    for (const host of hosts) {
-      if (host.groupId) counts.set(host.groupId, (counts.get(host.groupId) || 0) + 1);
-    }
+    const connected = terminals.connectedHostIds();
+    connectedKey = [...connected].sort().join();
+    const shownGroups = openGroup || filter.value !== "all" ? [] : groups.filter((group) => !q || has(group.name));
 
-    const hostGrid = (list) => grid(list.map(hostCard), { rowHeight: 64 });
-    const groupGrid = (list) => grid(list.map((g) => groupCard(g, counts.get(g.id) || 0)), { rowHeight: 64 });
     const nodes = [];
-
-    if (searching && !openGroup) {
-      const matchedIds = new Set(filtered.map((host) => host.groupId).filter(Boolean));
-      const matchedGroups = groups.filter((g) => matchedIds.has(g.id));
-      if (matchedGroups.length) nodes.push(sectionHeader("Groups"), groupGrid(matchedGroups));
-      if (filtered.length) nodes.push(sectionHeader("Hosts"), hostGrid(filtered));
-      if (nodes.length === 0) nodes.push(noResults("No hosts match your search"));
-    } else if (openGroup) {
-      if (filtered.length) nodes.push(sectionHeader("Hosts"), hostGrid(filtered));
-      else nodes.push(searching ? noResults("No hosts match your search") : groupEmpty(openGroup));
+    if (hosts.length === 0 && groups.length === 0) {
+      nodes.push(
+        emptyState({
+          icon: "dns-outlined",
+          title: "No hosts yet",
+          message: "A host is a server you connect to. You only need its address to start.",
+          action: button({ icon: "add", iconSize: 18, label: "Add your first host", onClick: () => openHostEditor(null) }),
+        }),
+      );
     } else {
-      if (groups.length) nodes.push(sectionHeader("Groups"), groupGrid(groups));
-      if (filtered.length) {
-        nodes.push(sectionHeader("Hosts"), hostGrid(filtered));
-      } else if (groups.length === 0 && hosts.length === 0) {
+      if (shownGroups.length) {
+        nodes.push(
+          heading("Groups", shownGroups.length),
+          h("div", { class: "groups" }, shownGroups.map((group) => groupCard(group, hosts.filter((host) => host.groupId === group.id), connected))),
+        );
+      }
+      if (list.length) nodes.push(hostsHeading(list.length), hostList(list, connected));
+      else if (q) shownGroups.length === 0 && nodes.push(noResults("Nothing matches your search"));
+      else if (filter.value === "favorites") nodes.push(noResults("No favorites yet. Click the star on a host to add it."));
+      else if (openGroup) {
         nodes.push(
           emptyState({
-            icon: "dns-outlined",
-            title: "No hosts yet",
-            message: "Add your first host to start connecting.",
-            action: button({ icon: "add", label: "Add your first host", size: "toolbar", onClick: () => openHostEditor(null) }),
+            icon: "folder-open-outlined",
+            title: "This group is empty",
+            message: "New hosts you add here can use the sign-in of the group.",
+            action: button({ icon: "add", iconSize: 18, label: "New host in this group", onClick: () => openHostEditor(null, openGroup.id) }),
           }),
         );
       }
     }
-
-    replaceKeepingScroll(scroll, nodes);
-    syncSelectionBar();
+    replaceKeepingScroll(view, nodes);
+    select.redrawn([...list.map((host) => hostKey(host.id)), ...shownGroups.map((group) => groupKey(group.id))]);
   }
 
-  function hostCard(host) {
-    const key = hostKey(host.id);
-    const tileNode = tile(osIconName(host.os), colorFromInt(host.color) || "#3ddc97");
-    tileNode.dataset.tip = host.os || "Host";
-    tileNode.dataset.tipWait = "600";
-    return card({
-      key,
-      selected: isCardSelected(key),
-      thickBorder: true,
-      tile: tileNode,
-      title: host.name,
-      extras: host.favorite && icon("star", 12, "card-star"),
-      sub: host.username ? `${host.username}@${host.address}` : host.address,
-      action: cardAction({ icon: "edit-outlined", tooltip: "Edit host", onClick: () => openHostEditor(host) }),
-      onClick: (event) => onTap(key, event, () => openHostEditor(host)),
-      onDoubleClick: () => app.connect(host),
-      onMenu: (x, y) => hostMenu(host, x, y),
+  function hostsHeading(count) {
+    const sortButton = button({
+      variant: "outlined",
+      size: "small",
+      label: SORTS.find((option) => option.value === sort)?.label ?? SORTS[0].label,
+      className: "sort-btn",
+      onClick: () =>
+        showMenu({
+          anchor: sortButton,
+          items: SORTS.map((option) => ({
+            icon: option.value === sort ? "check" : null,
+            className: option.value === sort ? null : "is-indented",
+            label: option.label,
+            onSelect: () => {
+              sort = option.value;
+              remember("cnx_hosts_sort", sort);
+              render();
+            },
+          })),
+        }),
     });
+    sortButton.setAttribute("aria-label", "Sort hosts");
+    sortButton.append(icon("keyboard-arrow-down", 16));
+    const layoutButton = (value, iconName, tooltip) => {
+      const el = iconButton({
+        icon: iconName,
+        size: 18,
+        tooltip,
+        onClick: () => {
+          layout = value;
+          remember("cnx_hosts_layout", layout);
+          render();
+        },
+      });
+      el.setAttribute("aria-pressed", String(layout === value));
+      return el;
+    };
+    return heading(
+      { all: "Hosts", favorites: "Favorites" }[filter.value] ?? PROTOCOLS[filter.value],
+      count,
+      h("span", { class: "heading-end" }, sortButton, layoutButton("cards", "grid-view-outlined", "Show as cards"), layoutButton("list", "list", "Show as a list")),
+    );
   }
 
-  function groupCard(group, count) {
+  function hostParts(host, connected) {
+    const group = host.groupId ? store.data().groups.find((entry) => entry.id === host.groupId) : null;
+    const protocol = protocolOf(host);
+    return {
+      tile: tile(osIconName(host.os), colorFromInt(host.color ?? group?.color)),
+      protocol: h("span", { class: ["pill", protocol === "telnet" && "is-warn"], text: PROTOCOLS[protocol] ?? protocol }),
+      state: connected.has(host.id)
+        ? h("span", { class: "pill is-ok", text: "Connected" })
+        : h("span", { class: "host-ago", text: host.lastConnected ? ago(host.lastConnected) : "Never used" }),
+      open: (at) => hostMenu(host, at),
+      click: select.click(hostKey(host.id), () => app.connect(host)),
+      group,
+    };
+  }
+
+  function hostList(list, connected) {
+    if (layout === "cards") return h("div", { class: "hosts" }, list.map((host) => hostCard(host, connected)));
+    return listBox(
+      list.map((host) => {
+        const parts = hostParts(host, connected);
+        return listRow({
+          key: hostKey(host.id),
+          tile: parts.tile,
+          title: host.name,
+          extras: host.favorite && icon("star", 14, "host-fav"),
+          sub: loginOf(host),
+          cells: [h("span", { class: "ellipsis", text: parts.group?.name ?? "" }), parts.protocol, parts.state],
+          actions: moreButton(host.name, parts.open),
+          onClick: parts.click,
+          onMenu: parts.open,
+        });
+      }),
+      "hosts-list",
+    );
+  }
+
+  function hostCard(host, connected) {
+    const parts = hostParts(host, connected);
+    const tags = (host.tags || "").split(",").map((tag) => tag.trim()).filter(Boolean);
+    const stop = (el) => {
+      el.addEventListener("click", (event) => event.stopPropagation());
+      return el;
+    };
+    const star = iconButton({
+      icon: host.favorite ? "star" : "star-outline",
+      size: 17,
+      tooltip: host.favorite ? "Remove from favorites" : "Add to favorites",
+      className: host.favorite ? "host-star is-on" : "host-star",
+      onClick: () => toggleFavorite(host),
+    });
+    const card = h(
+      "article",
+      { class: "host-card", dataset: { key: hostKey(host.id) }, onClick: parts.click },
+      h(
+        "button",
+        { type: "button", class: "host-main", "data-tip": host.os ? `${host.os}\nClick to connect` : "Click to connect", "data-tip-wait": "900" },
+        parts.tile,
+        h("span", { class: "card-text" }, h("b", { text: host.name }), h("small", { text: loginOf(host) })),
+      ),
+      stop(star),
+      h(
+        "div",
+        { class: "host-foot" },
+        parts.protocol,
+        h("span", { class: "host-tags", text: tags.join(", ") }),
+        parts.state,
+        h(
+          "span",
+          { class: "host-actions" },
+          stop(iconButton({ icon: "edit-outlined", size: 17, tooltip: "Edit", onClick: () => openHostEditor(host) })),
+          moreButton(host.name, parts.open),
+        ),
+      ),
+    );
+    return onRightClick(card, parts.open);
+  }
+
+  function groupCard(group, hosts, connected) {
     const key = groupKey(group.id);
-    return card({
-      key,
-      selected: isCardSelected(key),
-      thickBorder: true,
-      tile: tile("folder-outlined"),
-      title: group.name,
-      titleClass: "is-group",
-      sub: h("span", { class: "card-sub is-count", text: count === 1 ? "1 host" : `${count} hosts` }),
-      action: cardAction({ icon: "edit-outlined", tooltip: "Edit Group", onClick: () => openGroupEditor(group) }),
-      onClick: (event) => onTap(key, event, null),
-      onDoubleClick: () => openFolder(group.id),
-      onMenu: (x, y) => groupMenu(group, x, y),
-    });
-  }
-
-  function groupEmpty(group) {
-    const empty = emptyState({
-      icon: "folder-open-outlined",
-      title: `"${group.name}" is empty`,
-      message: "Add a host to this group to see it here.",
-      action: button({ icon: "add", iconSize: 15, label: "New host in this group", size: "toolbar", onClick: () => openHostEditor(null, group.id) }),
-    });
-    empty.classList.add("group-empty");
-    empty.querySelector(".empty-icon").replaceChildren(icon("folder-open-outlined", 26));
-    return empty;
+    const on = hosts.filter((host) => connected.has(host.id)).length;
+    const open = (at) => groupMenu(group, at);
+    const card = h(
+      "article",
+      { class: "group-card", dataset: { key }, onClick: select.click(key, () => openFolder(group.id)) },
+      h(
+        "button",
+        { type: "button", class: "group-main" },
+        tile("folder-outlined", colorFromInt(group.color)),
+        h("span", { class: "card-text" }, h("b", { text: group.name }), h("small", { text: on ? `${on} of ${hosts.length} connected` : plural(hosts.length, "host") })),
+      ),
+      moreButton(group.name, open),
+    );
+    return onRightClick(card, open);
   }
 
   function openFolder(groupId) {
     openGroupId = groupId;
-    selectedId = null;
-    multi.clear();
+    select.clear();
     render();
+    view.scroll.scrollTop = 0;
   }
 
-  function hostMenu(host, x, y) {
-    const items = multi.has(hostKey(host.id))
-      ? [
-          selectedHostIds().size > 0 && { icon: "play-arrow-outlined", label: "Connect selection", onSelect: connectSelection },
-          { icon: "delete-outline", label: "Delete selection", danger: true, onSelect: deleteSelection },
-        ]
-      : [
-          { icon: "play-arrow-outlined", label: "Connect", onSelect: () => app.connect(host) },
-          { icon: "edit-outlined", label: "Edit", onSelect: () => openHostEditor(host) },
-          { icon: "content-copy-outlined", label: "Duplicate", onSelect: () => duplicateHost(host) },
-          { icon: "delete-outline", label: "Delete", danger: true, onSelect: () => deleteHost(host) },
-        ];
-    showMenu({ x, y, items });
-  }
+  const selectionMenu = () => [
+    selectedHosts().length > 0 && { icon: "terminal", label: "Connect to selected", onSelect: () => connectHosts(selectedHosts()) },
+    { icon: "close", label: "Clear selection", onSelect: select.clear },
+    "divider",
+    { icon: "delete-outline", label: "Delete selected", danger: true, onSelect: deleteSelection },
+  ];
 
-  function groupMenu(group, x, y) {
-    const items = multi.has(groupKey(group.id))
-      ? [
-          selectedHostIds().size > 0 && { icon: "play-arrow-outlined", label: "Connect selection", onSelect: connectSelection },
-          { icon: "delete-outline", label: "Delete selection", danger: true, onSelect: deleteSelection },
-        ]
-      : [
-          {
-            icon: "play-arrow-outlined",
-            label: "Connect to all hosts",
-            onSelect: () => {
-              selectedId = group.id;
-              multi.clear();
-              refreshSelection();
-              connectHosts(store.data().hosts.filter((h) => h.groupId === group.id));
+  function hostMenu(host, at) {
+    openMenu(
+      at,
+      select.picked.has(hostKey(host.id))
+        ? selectionMenu()
+        : [
+            { icon: "terminal", label: "Connect", onSelect: () => app.connect(host) },
+            { icon: "edit-outlined", label: "Edit", onSelect: () => openHostEditor(host) },
+            { icon: "content-copy-outlined", label: "Duplicate", onSelect: () => duplicateHost(host) },
+            {
+              icon: host.favorite ? "star-outline" : "star",
+              label: host.favorite ? "Remove from favorites" : "Add to favorites",
+              onSelect: () => toggleFavorite(host),
             },
-          },
-          { icon: "folder-open-outlined", label: "Open", onSelect: () => openFolder(group.id) },
-          { icon: "edit-outlined", label: "Rename", onSelect: () => openGroupEditor(group) },
-          { icon: "delete-outline", label: "Delete", danger: true, onSelect: () => deleteGroup(group) },
-        ];
-    showMenu({ x, y, items });
+            select.menuItem(hostKey(host.id)),
+            "divider",
+            { icon: "delete-outline", label: "Delete", danger: true, onSelect: () => deleteHost(host) },
+          ],
+    );
+  }
+
+  function groupMenu(group, at) {
+    const inside = store.data().hosts.filter((host) => host.groupId === group.id);
+    openMenu(
+      at,
+      select.picked.has(groupKey(group.id))
+        ? selectionMenu()
+        : [
+            { icon: "folder-open-outlined", label: "Open", onSelect: () => openFolder(group.id) },
+            inside.length > 0 && { icon: "terminal", label: "Connect to all hosts", onSelect: () => connectHosts(inside) },
+            { icon: "add", label: "New host in this group", onSelect: () => openHostEditor(null, group.id) },
+            { icon: "edit-outlined", label: "Edit", onSelect: () => openGroupEditor(group) },
+            select.menuItem(groupKey(group.id)),
+            "divider",
+            { icon: "delete-outline", label: "Delete", danger: true, onSelect: () => deleteGroup(group) },
+          ],
+    );
   }
 
   function duplicateHost(host) {
     app.save((data) => {
-      data.hosts.push({
-        ...NEW_HOST,
-        id: uuid(),
-        name: `${host.name} (copy)`,
-        address: host.address,
-        username: host.username,
-        port: host.port,
-        authType: host.authType,
-        keyId: host.keyId,
-        encryptedPassword: host.encryptedPassword,
-        groupId: host.groupId,
-        tags: host.tags,
-        color: host.color,
-        notes: host.notes,
-      });
+      data.hosts.push({ ...structuredClone(host), id: uuid(), name: `${host.name} (copy)`, favorite: false, lastConnected: null });
     });
   }
 
@@ -315,359 +387,419 @@ export function createHostsScreen(app) {
     const confirmed = await confirmDialog({ title: "Delete host?", message: `Delete "${host.name}"? This cannot be undone.` });
     if (!confirmed) return;
     app.save((data) => {
-      data.hosts = data.hosts.filter((h) => h.id !== host.id);
+      data.hosts = data.hosts.filter((entry) => entry.id !== host.id);
     });
   }
 
   async function deleteGroup(group) {
-    const choice = await openDialog({
-      title: "Delete group?",
-      content: `What should happen to hosts inside "${group.name}"?`,
-      actions: [
-        { label: "Cancel", variant: "outlined", className: "btn-dense-text", value: null },
-        { label: "Delete, keep hosts", variant: "filled", className: "btn-dense-text", value: "keep" },
-        { label: "Delete with hosts", variant: "filled", danger: true, className: "btn-dense-text", value: "all" },
-      ],
-    });
+    const inside = store.data().hosts.filter((host) => host.groupId === group.id).length;
+    let choice = "keep";
+    if (inside === 0) {
+      if (!(await confirmDialog({ title: "Delete group?", message: `Delete "${group.name}"? It has no hosts in it.` }))) return;
+    } else {
+      choice = await openDialog({
+        title: "Delete group?",
+        content: `"${group.name}" has ${plural(inside, "host")} in it. What should happen to ${inside === 1 ? "it" : "them"}?`,
+        actions: [
+          { label: "Cancel", value: null },
+          { label: "Delete the hosts too", variant: "filled", danger: true, value: "all" },
+          { label: "Keep the hosts", variant: "filled", value: "keep" },
+        ],
+      });
+    }
     if (!choice) return;
     await app.save((data) => {
-      if (choice === "all") data.hosts = data.hosts.filter((h) => h.groupId !== group.id);
-      data.groups = data.groups.filter((g) => g.id !== group.id);
+      if (choice === "all") data.hosts = data.hosts.filter((host) => host.groupId !== group.id);
+      data.groups = data.groups.filter((entry) => entry.id !== group.id);
     });
-    if (openGroupId === group.id) openFolder(null);
   }
 
   async function deleteSelection() {
-    const hostIds = [...multi].filter((k) => k.startsWith("h:")).map((k) => k.slice(2));
-    const groupIds = [...multi].filter((k) => k.startsWith("g:")).map((k) => k.slice(2));
-    if (hostIds.length === 0 && groupIds.length === 0) return;
+    const keys = [...select.picked];
+    const hostIds = keys.filter((key) => key.startsWith("h:")).map(idOf);
+    const groupIds = keys.filter((key) => key.startsWith("g:")).map(idOf);
+    if (keys.length === 0) return;
+    const what = [groupIds.length && plural(groupIds.length, "group"), hostIds.length && plural(hostIds.length, "host")].filter(Boolean).join(" and ");
     const confirmed = await confirmDialog({
-      title: "Delete selection?",
-      message:
-        groupIds.length === 0
-          ? `Delete ${hostIds.length} host(s)? This cannot be undone.`
-          : `Delete ${groupIds.length} group(s) and ${hostIds.length} host(s)? Hosts in groups stay, but lose their group. This cannot be undone.`,
+      title: "Delete selected?",
+      message: `Delete ${what}? ${groupIds.length ? "Other hosts in the groups stay, without a group. " : ""}This cannot be undone.`,
     });
     if (!confirmed) return;
     await app.save((data) => {
-      data.hosts = data.hosts.filter((h) => !hostIds.includes(h.id));
-      data.groups = data.groups.filter((g) => !groupIds.includes(g.id));
+      data.hosts = data.hosts.filter((host) => !hostIds.includes(host.id));
+      data.groups = data.groups.filter((group) => !groupIds.includes(group.id));
     });
-    if (groupIds.includes(openGroupId)) openGroupId = null;
-    multi.clear();
-    render();
+  }
+
+  function openEditor(target, build) {
+    panel?.close();
+    panel = openPanel(view.el, {
+      build,
+      onClose: () => {
+        panel = null;
+        select.sync();
+      },
+    });
+    panel.target = target;
+    select.sync();
   }
 
   function openHostEditor(host, groupId = null) {
-    panel?.close();
-    panel = openPanel(el, {
-      width: 320,
-      build: (p) => hostForm(app, p, host, groupId),
-      onClose: () => {
-        panel = null;
-      },
-    });
-    panel.target = host ? { table: "hosts", id: host.id } : null;
+    openEditor(host ? hostKey(host.id) : null, (p) => hostForm(app, p, host, groupId, () => deleteHost(host)));
   }
 
   function openGroupEditor(group) {
-    panel?.close();
-    panel = openPanel(el, {
-      width: 320,
-      build: (p) => groupForm(app, p, group),
-      onClose: () => {
-        panel = null;
-      },
-    });
-    panel.target = group ? { table: "groups", id: group.id } : null;
+    openEditor(group ? groupKey(group.id) : null, (p) => groupForm(app, p, group, () => deleteGroup(group)));
   }
+
+  const find = (key) => {
+    const { hosts, groups } = store.data();
+    return (key.startsWith("h:") ? hosts : groups).find((row) => row.id === idOf(key));
+  };
+
+  // Cards show which hosts are connected.
+  terminals.onChange(() => {
+    if (app.current() === "hosts" && [...terminals.connectedHostIds()].sort().join() !== connectedKey) render();
+  });
 
   return {
-    el,
+    el: view.el,
     update() {
       render();
-      const target = panel?.target;
-      if (target && !store.data()[target.table].some((row) => row.id === target.id)) {
-        panel.close();
-      }
+      if (panel?.target && !find(panel.target)) panel.close();
     },
     show() {
-      visible = true;
+      select.show();
       render();
     },
-    hide() {
-      visible = false;
-      multi.clear();
-    },
+    hide: select.hide,
     editHovered() {
-      const key = hover.key;
-      if (!key) return false;
-      const id = key.slice(2);
-      if (key.startsWith("h:")) {
-        const host = store.data().hosts.find((h) => h.id === id);
-        if (host) openHostEditor(host);
-        return Boolean(host);
-      }
-      const group = store.data().groups.find((g) => g.id === id);
-      if (group) openGroupEditor(group);
-      return Boolean(group);
+      const row = hover.key ? find(hover.key) : null;
+      if (!row) return false;
+      if (hover.key.startsWith("h:")) openHostEditor(row);
+      else openGroupEditor(row);
+      return true;
     },
   };
 }
 
-function credentialFields({ editing, authType, keyId, onKey, onChange, withSaveToggle, onSaveToggle }) {
-  const password = textField({ label: editing ? "Password (leave blank to keep)" : "Password", reveal: true, onInput: onChange });
-  const saveToggle = withSaveToggle && editing ? checkboxTile({ label: "Save password with host", checked: true, onChange: onSaveToggle }) : null;
+// Password or key. Used for a single host and for the shared sign-in of a group.
+function credentialFields({ username, authType, keyId, saved, onlyPassword, onChange }) {
+  const state = { authType: onlyPassword ? "password" : authType || "password", keyId: keyId ?? null, keepSaved: true };
   const identities = store.data().identities;
-  const keySelect = keySelectField({ value: keyId, identities, onChange: onKey });
+  const user = textField({ label: "Username", hint: "root", value: username, onInput: () => onChange?.() });
+  const password = textField({
+    label: "Password",
+    hint: saved ? "Saved. Type here to replace it" : "Leave blank to ask every time",
+    reveal: true,
+    onInput: () => onChange?.(),
+  });
+  const keep = saved
+    ? checkboxTile({
+        label: "Keep the saved password",
+        checked: true,
+        onChange: (value) => {
+          state.keepSaved = value;
+          onChange?.();
+        },
+      })
+    : null;
+  const keySelect = keySelectField({
+    label: "SSH key",
+    value: keyId,
+    identities,
+    onChange: (value) => {
+      state.keyId = value;
+      onChange?.();
+    },
+  });
   const box = h("div", { class: "stack" });
-
-  const render = (type) => {
-    if (type === "password") {
-      box.replaceChildren(password.el, saveToggle ? saveToggle.el : "");
-    } else if (type === "key") {
-      box.replaceChildren(
-        keySelect.el,
-        identities.length === 0 ? h("div", { class: "panel-warning", text: "No keys imported yet. Add one in the Keys section." }) : "",
-      );
-    } else {
-      box.replaceChildren(
-        h(
-          "div",
-          { class: "inherit-note" },
-          icon("folder-copy-outlined", 15),
-          h("span", { class: "inherit-note-text", text: "Uses the group credentials. If the group has none, you will be asked when connecting." }),
-        ),
-      );
-    }
+  const render = () =>
+    box.replaceChildren(
+      ...(state.authType === "key"
+        ? [keySelect.el, identities.length === 0 ? h("p", { class: "note is-warn", text: "You have no keys yet. Add one on the Keys page first." }) : ""]
+        : [password.el, keep ? keep.el : ""]),
+    );
+  render();
+  const auth = segmented({
+    options: AUTH_OPTIONS,
+    value: state.authType,
+    onChange: (value) => {
+      state.authType = value;
+      render();
+      onChange?.();
+    },
+  });
+  return {
+    el: h("div", { class: "stack" }, user.el, gap(12), !onlyPassword && [auth.el, gap(12)], box),
+    state,
+    keySelect,
+    get username() {
+      return user.value.trim();
+    },
+    // What to store. `existing` is the encrypted password that is there now.
+    async encrypted(existing, data) {
+      if (state.authType !== "password") return null;
+      if (password.value) return store.vault.encrypt(password.value, data);
+      return state.keepSaved ? (existing ?? null) : null;
+    },
   };
-  render(authType);
-  return { box, password, keySelect, render };
 }
 
-function hostForm(app, panel, host, initialGroupId) {
+function hostForm(app, panel, host, initialGroupId, onDelete) {
   const editing = Boolean(host);
   const id = host?.id ?? uuid();
-  const data = store.data();
-  let authType = host?.authType ?? "password";
-  let keyId = host?.keyId ?? null;
+  const { groups } = store.data();
+  const protocol = host ? protocolOf(host) : "ssh";
+  const groupOf = () => groups.find((group) => group.id === groupId);
   let groupId = host?.groupId ?? initialGroupId ?? null;
-  let savePassword = true;
-  let initializing = !editing;
+  let own = host ? host.authType !== "" : !groupSignIn(groupOf());
+  let color = host?.color ?? null;
   let timer = 0;
 
-  const defaultsFrom = !editing && groupId ? data.groups.find((g) => g.id === groupId) : null;
-  if (defaultsFrom) {
-    authType = defaultsFrom.authType || "password";
-    if (authType === "key") keyId = defaultsFrom.keyId;
-  }
-
   const status = h("div", { class: "panel-status" });
-  const setStatus = (state) => {
-    status.replaceChildren(
-      ...(state === "saving"
-        ? [h("div", { class: "spinner is-small" })]
-        : state === "saved"
-          ? [icon("check-circle-outline", 13), h("span", { text: "Saved" })]
-          : []),
-    );
-  };
+  const setStatus = (text) => status.replaceChildren(...(text ? [text === "Saved" ? icon("check", 14) : h("div", { class: "spinner is-small" }), text] : []));
 
+  // An existing host saves on its own; a new one waits for the button.
   const changed = () => {
-    if (initializing) return;
-    setStatus("saving");
+    if (!editing) return;
+    setStatus("Saving");
     clearTimeout(timer);
-    timer = setTimeout(saveNow, 700);
+    timer = setTimeout(save, 700);
   };
 
-  const address = textField({ label: "Address", hint: "e.g. 192.168.1.10 or host.example.com", value: host?.address, onInput: changed });
-  const port = textField({ label: "Port", value: String(host?.port ?? 22), inputMode: "numeric", onInput: changed });
-  const name = textField({ label: "Name", hint: "Leave blank to use the address", value: host?.name, onInput: changed });
+  const address = textField({
+    label: "Address",
+    hint: "192.168.1.10",
+    helper: "An IP address or a name like server.example.com",
+    value: host?.address,
+    autofocus: !editing,
+    onInput: () => {
+      address.setError(null);
+      changed();
+    },
+  });
+  const name = textField({ label: "Name", optional: true, hint: "My web server", value: host?.name, onInput: changed });
   const group = selectField({
     label: "Group",
-    icon: "folder-outlined",
     value: groupId,
-    searchable: data.groups.length >= 8,
-    options: [{ value: null, label: "Ungrouped" }, ...data.groups.map((g) => ({ value: g.id, label: g.name }))],
+    options: [{ value: null, label: "No group" }, ...groups.map((entry) => ({ value: entry.id, label: entry.name }))],
     onChange: (value) => {
       groupId = value;
+      if (!groupSignIn(groupOf())) own = true;
+      else if (!editing) own = false;
+      renderSignIn();
       changed();
     },
   });
-  const tags = textField({ label: "Tags (comma separated)", value: host?.tags, onInput: changed });
-  const username = textField({ label: "Username", value: host?.username ?? defaultsFrom?.username ?? "", onInput: changed });
   const credentials = credentialFields({
-    editing,
-    authType,
-    keyId,
-    withSaveToggle: true,
+    username: host?.username ?? "",
+    authType: host?.authType,
+    keyId: host?.keyId,
+    saved: host?.encryptedPassword != null,
+    onlyPassword: protocol !== "ssh",
     onChange: changed,
-    onKey: (value) => {
-      keyId = value;
-      changed();
-    },
-    onSaveToggle: (value) => {
-      savePassword = value;
-      changed();
-    },
   });
-  const auth = segmented({
-    options: AUTH_OPTIONS,
-    value: authType,
-    onChange: (value) => {
-      authType = value;
-      credentials.render(value);
-      changed();
-    },
-  });
-
-  async function saveNow() {
-    clearTimeout(timer);
-    const addressValue = address.value.trim();
-    const effectiveName = name.value.trim() || addressValue;
-    if (!effectiveName && !addressValue) {
-      setStatus(null);
-      return;
-    }
-    const password = credentials.password.value.trim();
-    const ok = await app.save(async (d) => {
-      const existing = d.hosts.find((row) => row.id === id);
-      let encryptedPassword = existing?.encryptedPassword ?? null;
-      if (authType === "password") {
-        if (password) encryptedPassword = await store.vault.encrypt(password, d);
-        else if (!existing && savePassword) encryptedPassword = await store.vault.encrypt("", d);
-      }
-      const fields = {
-        id,
-        name: effectiveName,
-        address: addressValue,
-        port: parseInt(port.value, 10) || 22,
-        username: authType === "" ? "" : username.value.trim(),
-        authType,
-        keyId: authType === "key" ? keyId : null,
-        encryptedPassword: authType === "password" && savePassword ? encryptedPassword : null,
-        groupId,
-        tags: tags.value.trim(),
-      };
-      if (existing) Object.assign(existing, fields);
-      else d.hosts.push({ ...NEW_HOST, ...fields });
-    });
-    if (!panel.closed) setStatus(ok ? "saved" : null);
-  }
-
-  if (defaultsFrom) {
-    const finish = () => {
-      initializing = false;
-      changed();
-    };
-    if (authType === "password" && defaultsFrom.encryptedPassword) {
-      store.vault.decrypt(defaultsFrom.encryptedPassword).then((value) => {
-        if (value != null) credentials.password.value = value;
-        finish();
-      });
-    } else {
-      finish();
-    }
-  } else {
-    initializing = false;
-  }
-
-  return panelLayout({
-    children: [
-      panelHeader({ title: editing ? "Edit host" : "New host", status, onClose: () => panel.close() }),
-      sectionCard("lan-outlined", "ADDRESS", [address.el, gap(10), port.el]),
-      sectionCard("folder-outlined", "GENERAL", [name.el, gap(10), group.el, gap(10), tags.el]),
-      sectionCard("lock-outline", "CONNECTION", [username.el, gap(12), auth.el, gap(12), credentials.box]),
-    ],
-    footer: button({
-      icon: "play-arrow",
-      label: "Connect",
-      block: true,
-      className: "btn-h32",
-      onClick: async () => {
-        await saveNow();
-        const saved = store.data().hosts.find((h) => h.id === id);
-        if (!saved) return;
-        panel.close();
-        app.connect(saved);
+  const signIn = h("div", { class: "stack" });
+  const way = (value, label, note) =>
+    h(
+      "button",
+      {
+        type: "button",
+        class: "way",
+        role: "radio",
+        "aria-checked": String(own === value),
+        onClick: () => {
+          own = value;
+          renderSignIn();
+          changed();
+        },
       },
-    }),
-  });
-}
+      h("i"),
+      h("span", {}, h("b", { text: label }), h("small", { text: note })),
+    );
+  const renderSignIn = () => {
+    const shared = groupOf();
+    const how = shared?.authType === "key" ? `key "${store.data().identities.find((key) => key.id === shared.keyId)?.name ?? "missing"}"` : "password";
+    signIn.replaceChildren(
+      groupSignIn(shared) || !own
+        ? h(
+            "div",
+            { class: "ways", role: "radiogroup", "aria-label": "Sign in" },
+            way(false, "Same as the group", groupSignIn(shared) ? [shared.username, how].filter(Boolean).join(", ") : "The group has no sign-in, so you will be asked"),
+            way(true, "Only for this host", "Its own username and password or key"),
+          )
+        : "",
+      own ? credentials.el : "",
+    );
+  };
+  renderSignIn();
 
-function groupForm(app, panel, group) {
-  const editing = Boolean(group);
-  let authType = group?.authType || "password";
-  let keyId = group?.keyId ?? null;
-
-  const name = textField({ label: "Group name", value: group?.name, onInput: () => name.setError(null) });
-  const username = textField({ label: "Username", value: group?.username ?? "" });
-  const credentials = credentialFields({
-    editing,
-    authType,
-    keyId,
-    onKey: (value) => {
-      keyId = value;
-    },
-  });
-  const auth = segmented({
-    options: AUTH_OPTIONS,
-    value: authType,
+  const port = textField({ label: "Port", hint: "22", value: String(host?.port ?? 22), inputMode: "numeric", helper: protocol === "ssh" ? "SSH normally uses 22" : null, onInput: changed });
+  const tags = textField({ label: "Tags", hint: "web, production", helper: "Words to find it by, separated with commas", value: host?.tags, onInput: changed });
+  const notes = textField({ label: "Notes", hint: "Anything worth remembering", multiline: true, rows: 5, value: host?.notes, onInput: changed });
+  const colors = colorField({
+    value: color,
+    noneLabel: "Same as the group",
     onChange: (value) => {
-      authType = value;
-      credentials.render(value);
+      color = value;
+      changed();
     },
   });
 
   async function save() {
-    let valid = true;
-    if (!name.value.trim()) {
-      name.setError("Name is required");
-      valid = false;
+    clearTimeout(timer);
+    timer = 0;
+    const addressValue = address.value.trim();
+    if (!addressValue) {
+      address.setError("Enter the address of the server");
+      setStatus(null);
+      if (!editing) address.focus();
+      return false;
     }
-    if (authType === "key" && !keyId) {
-      credentials.keySelect.setError("Select a key");
-      valid = false;
-    }
-    if (!valid) return;
+    const ok = await app.save(async (data) => {
+      const existing = data.hosts.find((row) => row.id === id);
+      if (editing && !existing) return;
+      const fields = {
+        id,
+        name: name.value.trim() || addressValue,
+        address: addressValue,
+        port: parseInt(port.value, 10) || (existing?.port ?? 22),
+        username: own ? credentials.username : "",
+        authType: own ? credentials.state.authType : "",
+        keyId: own && credentials.state.authType === "key" ? credentials.state.keyId : null,
+        encryptedPassword: own ? await credentials.encrypted(existing?.encryptedPassword, data) : null,
+        groupId,
+        tags: tags.value.trim(),
+        notes: notes.value,
+        color,
+      };
+      if (existing) Object.assign(existing, fields);
+      else data.hosts.push({ ...NEW_HOST, ...fields });
+    });
+    if (!panel.closed) setStatus(ok ? "Saved" : null);
+    return ok;
+  }
 
-    const password = credentials.password.value.trim();
+  // Closing the panel must not lose what was typed in the last moment.
+  const close = panel.close;
+  panel.close = () => {
+    if (panel.closed) return;
+    if (timer && store.data().hosts.some((row) => row.id === id)) save();
+    clearTimeout(timer);
+    close();
+  };
+
+  const title = (number, text, children) => step(editing ? null : number, text, children);
+  return panelLayout({
+    header: panelHeader({
+      tile: tile(osIconName(host?.os), colorFromInt(host?.color ?? groupOf()?.color)),
+      title: editing ? host.name : "New host",
+      subtitle: editing ? "Changes save on their own" : "Only the address is required",
+      status,
+      onClose: () => panel.close(),
+    }),
+    children: [
+      title(1, "Your server", [address.el, gap(12), h("div", { class: "two-fields" }, name.el, group.el)]),
+      title(2, "Sign in", signIn),
+      moreOptions("Port, tags, color, notes", [port.el, gap(12), tags.el, gap(12), colors.el, gap(12), notes.el]),
+    ],
+    footer: editing
+      ? [
+          deleteButton("Delete host", onDelete),
+          button({
+            icon: "terminal",
+            label: "Connect",
+            block: true,
+            onClick: async () => {
+              if (!(await save())) return;
+              const saved = store.data().hosts.find((row) => row.id === id);
+              panel.close();
+              if (saved) app.connect(saved);
+            },
+          }),
+        ]
+      : [
+          button({ variant: "outlined", label: "Cancel", onClick: () => panel.close() }),
+          button({ label: "Save host", block: true, onClick: async () => (await save()) && panel.close() }),
+        ],
+  });
+}
+
+function deleteButton(tooltip, onClick) {
+  const el = button({ danger: true, icon: "delete-outline", iconSize: 18, tooltip, className: "btn-square", onClick });
+  el.setAttribute("aria-label", tooltip);
+  return el;
+}
+
+function groupForm(app, panel, group, onDelete) {
+  const inside = group ? store.data().hosts.filter((host) => host.groupId === group.id) : [];
+  let color = group?.color ?? null;
+  let shared = groupSignIn(group);
+
+  const name = textField({ label: "Name", hint: "Customer servers", value: group?.name, autofocus: !group, onInput: () => name.setError(null) });
+  const colors = colorField({ value: color, noneLabel: "No color", onChange: (value) => (color = value) });
+  const credentials = credentialFields({
+    username: group?.username ?? "",
+    authType: group?.authType,
+    keyId: group?.keyId,
+    saved: group?.encryptedPassword != null,
+    onChange: () => credentials.keySelect.setError(null),
+  });
+  const box = h("div", { class: "stack" }, gap(14), credentials.el);
+  if (inside.length) {
+    box.append(h("p", { class: "note", text: `Used by ${inside.filter((host) => host.authType === "").length} of ${plural(inside.length, "host")} in this group.` }));
+  }
+  box.hidden = !shared;
+  const toggle = switchTile({
+    title: "Shared sign-in",
+    subtitle: "Hosts in this group use it, unless they have their own",
+    checked: shared,
+    onChange: (value) => {
+      shared = value;
+      box.hidden = !shared;
+    },
+  });
+
+  async function save() {
+    if (!name.value.trim()) {
+      name.setError("Give the group a name");
+      name.focus();
+      return;
+    }
+    if (shared && credentials.state.authType === "key" && !credentials.state.keyId) {
+      credentials.keySelect.setError("Choose a key");
+      return;
+    }
     const id = group?.id ?? uuid();
-    const ok = await app.save(async (d) => {
-      const existing = d.groups.find((row) => row.id === id);
-      let encryptedPassword = null;
-      if (authType === "password") {
-        if (password) encryptedPassword = await store.vault.encrypt(password, d);
-        else if (existing?.encryptedPassword) encryptedPassword = existing.encryptedPassword;
-      }
+    const ok = await app.save(async (data) => {
+      const existing = data.groups.find((row) => row.id === id);
       const fields = {
         id,
         name: name.value.trim(),
-        username: username.value.trim() || null,
-        authType,
-        keyId: authType === "key" ? keyId : null,
-        encryptedPassword,
+        color,
+        username: (shared && credentials.username) || null,
+        authType: shared ? credentials.state.authType : null,
+        keyId: shared && credentials.state.authType === "key" ? credentials.state.keyId : null,
+        encryptedPassword: shared ? await credentials.encrypted(existing?.encryptedPassword, data) : null,
       };
       if (existing) Object.assign(existing, fields);
-      else d.groups.push({ ...NEW_GROUP, ...fields });
+      else data.groups.push({ ...NEW_GROUP, ...fields });
     });
     if (ok) panel.close();
   }
 
   return panelLayout({
-    children: [
-      panelHeader({ title: editing ? "Edit group" : "New group", onClose: () => panel.close() }),
-      sectionCard("folder-outlined", "GENERAL", [name.el]),
-      sectionCard("lock-outline", "GROUP CREDENTIALS", [
-        h("div", { class: "panel-help", text: "Used by hosts that do not define their own credentials." }),
-        gap(12),
-        username.el,
-        gap(12),
-        auth.el,
-        gap(12),
-        credentials.box,
-      ]),
+    header: panelHeader({
+      tile: tile("folder-outlined", colorFromInt(color)),
+      title: group ? group.name : "New group",
+      subtitle: group ? plural(inside.length, "host") : "Keeps hosts that belong together in one place",
+      onClose: () => panel.close(),
+    }),
+    children: [h("section", { class: "step" }, name.el, gap(14), colors.el), h("section", { class: "step" }, toggle.el, box)],
+    footer: [
+      group ? deleteButton("Delete group", onDelete) : button({ variant: "outlined", label: "Cancel", onClick: () => panel.close() }),
+      button({ label: group ? "Save" : "Create group", block: true, onClick: save }),
     ],
-    footer: button({ icon: "check", label: "Save group", block: true, className: "btn-h32", onClick: save }),
   });
 }

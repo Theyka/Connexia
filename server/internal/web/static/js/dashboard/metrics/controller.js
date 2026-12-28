@@ -165,7 +165,7 @@ function createController(app) {
           await trustHostKey(app, address, port, check.keyType, fingerprint);
           return true;
         }
-        return "Host key not verified yet — connect once via a Terminal first";
+        return "Open a terminal to this server once, so you can confirm it is the right one";
       },
       onClose: () => {
         if (handle && conn.handle === handle) conn.handle = null;

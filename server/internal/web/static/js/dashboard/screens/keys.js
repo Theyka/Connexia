@@ -1,18 +1,20 @@
-import { isEncryptedPrivateKey, generateSshKey, publicKeyFromPrivate } from "../crypto.js";
-import { fmt, h, icon, uuid } from "../dom.js";
-import { enableBandSelection } from "../selection.js";
+import { b64ToBytes, bytesToB64, generateSshKey, isEncryptedPrivateKey, publicKeyFromPrivate } from "../crypto.js";
+import { h, icon, uuid } from "../dom.js";
 import * as store from "../store.js";
 import {
-  button, cardAction, confirmDialog, emptyState, iconButton, noResults, openDialog, openPanel, panelHeader,
-  panelLayout, segmented, showMenu, snackbar, switchTile, textField,
+  button, confirmDialog, copyToClipboard, emptyState, iconButton, noResults, openDialog, openPanel, panelHeader, panelLayout,
+  segmented, snackbar, switchTile, textField,
 } from "../ui.js";
-import { card, gap, grid, markSelected, modKey, replaceKeepingScroll, searchBox, tile, trackHover } from "./common.js";
+import {
+  gap, listBox, listRow, moreButton, moreOptions, multiSelect, openMenu, page, plural, replaceKeepingScroll, searchBox, step,
+  tile, trackHover,
+} from "./common.js";
 
 const KEY_TYPES = [
-  { value: "ED25519", label: "ED25519", info: "OpenSSH 6.5+" },
-  { value: "ECDSA", label: "ECDSA", info: "OpenSSH 5.7+" },
-  { value: "RSA", label: "RSA", info: "Legacy devices" },
-  { value: "ML-DSA", label: "ML-DSA", info: "Supported only on ML-DSA-enabled servers" },
+  { value: "ED25519", label: "ED25519", info: "The best choice for almost every server." },
+  { value: "ECDSA", label: "ECDSA", info: "For servers that do not accept ED25519." },
+  { value: "RSA", label: "RSA", info: "For old servers and network devices." },
+  { value: "ML-DSA", label: "ML-DSA", info: "Safe against quantum computers. Only very new servers accept it." },
 ];
 
 const CIPHERS = [
@@ -22,87 +24,71 @@ const CIPHERS = [
   { value: "des-cbc", label: "DES" },
 ];
 
+// "ssh-ed25519 AAAA..." -> ED25519
+function keyType(identity) {
+  const type = (identity.publicKey || "").trim().split(/\s+/)[0];
+  if (type.includes("ed25519")) return "ED25519";
+  if (type.startsWith("ecdsa")) return "ECDSA";
+  if (type.includes("rsa")) return "RSA";
+  return type ? type.toUpperCase() : "";
+}
+
+async function fingerprintOf(publicKey) {
+  const body = (publicKey || "").trim().split(/\s+/)[1];
+  if (!body) return "";
+  try {
+    const hash = await crypto.subtle.digest("SHA-256", b64ToBytes(body));
+    return "SHA256:" + bytesToB64(new Uint8Array(hash)).replace(/=+$/, "");
+  } catch {
+    return "";
+  }
+}
+
 export function createKeysScreen(app) {
   let query = "";
-  let visible = false;
   let panel = null;
-  const multi = new Set();
-  const lockState = new Map();
+  const details = new Map(); // what has to be worked out from a key: is it locked, and its fingerprint
 
-  const search = searchBox("Search keys...", (value) => {
+  const search = searchBox("Search keys", (value) => {
     query = value;
     render();
   });
-  const toolbar = h(
-    "div",
-    { class: "toolbar" },
-    search.el,
-    h(
-      "div",
-      { class: "toolbar-actions is-wide" },
-      button({ icon: "vpn-key-outlined", label: "New Key", size: "toolbar", onClick: () => openKeyForm(null) }),
-      button({ variant: "outlined", icon: "autorenew", label: "Generate Key", size: "toolbar", onClick: openGenerator }),
-    ),
-  );
-  const scroll = h("div", { class: "scroll" });
-  const body = h("div", { class: "screen-body" }, scroll);
-  const el = h("section", { class: "screen" }, toolbar, body);
-  const hover = trackHover(scroll);
-
-  enableBandSelection(scroll, {
-    layer: body,
-    getSelected: () => multi,
-    onChange: (next) => {
-      multi.clear();
-      next.forEach((key) => multi.add(key));
-      refreshSelection();
-    },
-    onEmptyClick: () => {
-      if (multi.size === 0) return;
-      multi.clear();
-      refreshSelection();
-    },
+  const view = page({
+    title: "Keys",
+    sub: "Sign in without typing a password. Private keys are always encrypted.",
+    actions: [
+      button({ variant: "outlined", icon: "upload-file", iconSize: 17, label: "Add a key", onClick: () => openKeyForm(null) }),
+      button({ icon: "add", iconSize: 18, label: "Create key", onClick: openGenerator }),
+    ],
+    tools: search.el,
+  });
+  const hover = trackHover(view.scroll);
+  const select = multiSelect(view, app, {
+    isMarked: (key) => panel?.targetId === key,
+    actions: () => [{ icon: "delete-outline", label: "Delete", danger: true, onClick: deleteSelection }],
   });
 
-  function refreshSelection() {
-    markSelected(scroll, (key) => multi.has(key));
-    syncSelectionBar();
-  }
-
-  function syncSelectionBar() {
-    if (!visible || multi.size === 0) {
-      app.selectionBar.hide();
-      return;
-    }
-    app.selectionBar.show({
-      count: multi.size,
-      actions: [{ icon: "delete-outline", label: "Delete", danger: true, onClick: deleteSelection }],
-      onClose: () => {
-        multi.clear();
-        refreshSelection();
-      },
-    });
-  }
-
-  async function scanPassphrases() {
+  async function readKeys() {
     let changed = false;
     for (const identity of store.data().identities) {
-      const known = lockState.get(identity.id);
-      if (known && known.ciphertext === identity.encryptedKeyPem) continue;
+      const known = details.get(identity.id);
+      if (known && known.pem === identity.encryptedKeyPem && known.publicKey === identity.publicKey) continue;
       const pem = await store.vault.decrypt(identity.encryptedKeyPem);
-      const locked = pem ? isEncryptedPrivateKey(pem) : false;
-      lockState.set(identity.id, { ciphertext: identity.encryptedKeyPem, locked });
-      if (locked !== (known?.locked ?? false)) changed = true;
+      details.set(identity.id, {
+        pem: identity.encryptedKeyPem,
+        publicKey: identity.publicKey,
+        locked: pem ? isEncryptedPrivateKey(pem) : false,
+        fingerprint: await fingerprintOf(identity.publicKey),
+      });
+      changed = true;
     }
     if (changed) render();
   }
 
   function render() {
-    const identities = store.data().identities;
+    const { identities, hosts, groups } = store.data();
     const q = query.trim().toLowerCase();
-    const filtered = q
-      ? identities.filter((i) => [i.name, i.comment, i.publicKey].some((v) => (v || "").toLowerCase().includes(q)))
-      : identities;
+    const filtered = identities.filter((i) => !q || [i.name, i.comment, i.publicKey, details.get(i.id)?.fingerprint].some((v) => (v || "").toLowerCase().includes(q)));
 
     let nodes;
     if (identities.length === 0) {
@@ -110,53 +96,48 @@ export function createKeysScreen(app) {
         emptyState({
           icon: "vpn-key-outlined",
           title: "No keys yet",
-          message: "Add an existing SSH key or generate a new one.",
-          action: button({ icon: "vpn-key-outlined", label: "New Key", size: "toolbar", onClick: () => openKeyForm(null) }),
+          message: "Create a new key, or add one you already have.",
+          action: button({ icon: "add", iconSize: 18, label: "Create key", onClick: openGenerator }),
         }),
       ];
     } else if (filtered.length === 0) {
-      nodes = [noResults("No keys match your search")];
+      nodes = [noResults("Nothing matches your search")];
     } else {
-      nodes = [grid(filtered.map(keyCard), { rowHeight: 60, padding: "top" })];
+      nodes = [listBox(filtered.map((identity) => keyRow(identity, hosts, groups)), "keys-list")];
     }
-    replaceKeepingScroll(scroll, nodes);
-    syncSelectionBar();
+    replaceKeepingScroll(view, nodes);
+    select.redrawn(filtered.map((i) => i.id));
   }
 
-  function keyCard(identity) {
-    return card({
+  function keyRow(identity, hosts, groups) {
+    const { locked, fingerprint } = details.get(identity.id) ?? {};
+    const sharedBy = new Set(groups.filter((group) => group.keyId === identity.id).map((group) => group.id));
+    const used = hosts.filter((host) => host.keyId === identity.id || (!host.authType && sharedBy.has(host.groupId))).length;
+    const open = (at) =>
+      openMenu(at, [
+        { icon: "edit-outlined", label: "Edit", onSelect: () => openKeyForm(identity) },
+        identity.publicKey && { icon: "content-copy-outlined", label: "Copy public key", onSelect: () => copyPublic(identity) },
+        { icon: "lock-outline", label: "Set passphrase", onSelect: () => setPassphrase(identity) },
+        select.menuItem(identity.id),
+        "divider",
+        { icon: "delete-outline", label: "Delete", danger: true, onSelect: () => deleteKey(identity) },
+      ]);
+    const copy = iconButton({ icon: "content-copy-outlined", size: 17, tooltip: "Copy public key", disabled: !identity.publicKey, onClick: () => copyPublic(identity) });
+    copy.addEventListener("click", (event) => event.stopPropagation());
+    return listRow({
       key: identity.id,
-      selected: multi.has(identity.id),
-      tile: tile("vpn-key"),
+      tile: tile("vpn-key-outlined", null, true),
       title: identity.name,
-      extras: lockState.get(identity.id)?.locked && icon("lock", 12, "card-lock"),
-      sub: identity.comment || fmt.day(identity.createdAt),
-      action: cardAction({ icon: "edit-outlined", size: 14, tooltip: "Edit key", onClick: () => openKeyForm(identity) }),
-      onClick: (event) => {
-        if (modKey(event)) {
-          if (multi.has(identity.id)) multi.delete(identity.id);
-          else multi.add(identity.id);
-          refreshSelection();
-          return;
-        }
-        if (multi.size > 0) {
-          multi.clear();
-          refreshSelection();
-        }
-        openKeyForm(identity);
-      },
-      onMenu: (x, y) =>
-        showMenu({
-          x,
-          y,
-          items: [
-            { icon: "edit-outlined", label: "Edit", onSelect: () => openKeyForm(identity) },
-            { icon: "lock-outline", label: "Set passphrase", onSelect: () => setPassphrase(identity) },
-            { icon: "delete-outline", label: "Delete", danger: true, onSelect: () => deleteKey(identity) },
-          ],
-        }),
+      extras: locked && h("span", { class: "key-lock", "data-tip": "Protected with a passphrase" }, icon("lock-outline", 14)),
+      sub: [keyType(identity), identity.comment].filter(Boolean).join(", "),
+      cells: [h("span", { class: "mono ellipsis", text: fingerprint ?? "" }), h("span", { text: used ? `Used by ${plural(used, "host")}` : "Not used" })],
+      actions: [copy, moreButton(identity.name, open)],
+      onClick: select.click(identity.id, () => openKeyForm(identity)),
+      onMenu: open,
     });
   }
+
+  const copyPublic = (identity) => copyToClipboard(identity.publicKey, "Public key copied");
 
   async function setPassphrase(identity) {
     const field = textField({ label: "Passphrase", type: "password", autofocus: true });
@@ -177,7 +158,7 @@ export function createKeysScreen(app) {
   }
 
   async function deleteKey(identity) {
-    const confirmed = await confirmDialog({ title: "Delete key?", message: `Delete "${identity.name}"?` });
+    const confirmed = await confirmDialog({ title: "Delete key?", message: `Delete "${identity.name}"? Hosts that use it will ask for another way to sign in.` });
     if (!confirmed) return;
     await app.save((d) => {
       d.identities = d.identities.filter((i) => i.id !== identity.id);
@@ -185,62 +166,51 @@ export function createKeysScreen(app) {
   }
 
   async function deleteSelection() {
-    const ids = [...multi];
+    const ids = [...select.picked];
     if (ids.length === 0) return;
-    const confirmed = await confirmDialog({ title: "Delete keys?", message: `Delete ${ids.length} key(s)? This cannot be undone.` });
+    const confirmed = await confirmDialog({ title: "Delete keys?", message: `Delete ${plural(ids.length, "key")}? This cannot be undone.` });
     if (!confirmed) return;
     await app.save((d) => {
       d.identities = d.identities.filter((i) => !ids.includes(i.id));
     });
-    multi.clear();
-    render();
+  }
+
+  function openEditor(targetId, build) {
+    panel?.close();
+    panel = openPanel(view.el, {
+      build,
+      onClose: () => {
+        panel = null;
+        select.sync();
+      },
+    });
+    panel.targetId = targetId;
+    select.sync();
   }
 
   function openKeyForm(identity) {
-    panel?.close();
-    panel = openPanel(el, {
-      width: 320,
-      build: (p) => keyForm(app, p, identity, () => deleteKey(identity)),
-      onClose: () => {
-        panel = null;
-      },
-    });
-    panel.targetId = identity?.id ?? null;
+    openEditor(identity?.id ?? null, (p) => keyForm(app, p, identity, () => deleteKey(identity)));
   }
 
   function openGenerator() {
-    panel?.close();
-    panel = openPanel(el, {
-      width: 320,
-      build: (p) =>
-        generateForm(app, p, (id) => {
-          const identity = store.data().identities.find((i) => i.id === id);
-          openKeyForm(identity);
-        }),
-      onClose: () => {
-        panel = null;
-      },
-    });
+    openEditor(null, (p) => generateForm(app, p, (id) => openKeyForm(store.data().identities.find((i) => i.id === id))));
   }
 
   return {
-    el,
+    el: view.el,
     update() {
       render();
-      scanPassphrases();
+      readKeys();
       if (panel?.targetId && !store.data().identities.some((i) => i.id === panel.targetId)) {
         panel.close();
       }
     },
     show() {
-      visible = true;
+      select.show();
       render();
-      scanPassphrases();
+      readKeys();
     },
-    hide() {
-      visible = false;
-      multi.clear();
-    },
+    hide: select.hide,
     editHovered() {
       const identity = store.data().identities.find((i) => i.id === hover.key);
       if (identity) openKeyForm(identity);
@@ -249,30 +219,27 @@ export function createKeysScreen(app) {
   };
 }
 
-function sectionLabel(text) {
-  return h("div", { class: "panel-label", text });
-}
-
 function keyForm(app, panel, identity, onDelete) {
   const editing = Boolean(identity);
   const id = identity?.id ?? uuid();
 
-  const label = textField({ label: "Label", hint: "e.g. My Production Key", value: identity?.name });
+  const label = textField({ label: "Name", hint: "Work laptop", value: identity?.name, autofocus: !editing });
   const privateKey = textField({
-    label: "Private key *",
-    hint: "Paste the OpenSSH private key (-----BEGIN ...)",
+    label: "Private key",
+    hint: "-----BEGIN OPENSSH PRIVATE KEY-----",
     multiline: true,
-    rows: 10,
+    rows: 8,
     mono: true,
     onInput: () => privateKey.setError(null),
   });
-  const publicKey = textField({ label: "Public key", hint: "ssh-ed25519 AAAA... or leave empty", multiline: true, rows: 4, mono: true, value: identity?.publicKey });
-  const certificate = textField({ label: "Certificate", multiline: true, rows: 4, mono: true, value: identity?.certificate });
+  const publicKey = textField({ label: "Public key", optional: true, hint: "ssh-ed25519 AAAA...", multiline: true, rows: 4, mono: true, value: identity?.publicKey });
+  const certificate = textField({ label: "Certificate", optional: true, multiline: true, rows: 4, mono: true, value: identity?.certificate });
   const passphrase = textField({
-    label: "Passphrase (optional)",
-    hint: "Leave empty to keep the current one",
+    label: "Passphrase",
+    optional: true,
+    hint: identity?.encryptedPassphrase != null ? "Saved. Type here to replace it" : "",
     reveal: "passphrase",
-    helper: identity?.encryptedPassphrase != null ? "A passphrase is currently set. Empty keeps it." : "Protects the private key when connecting.",
+    helper: "Only if the private key is protected with one",
   });
 
   const loadText = (text) => {
@@ -290,9 +257,13 @@ function keyForm(app, panel, identity, onDelete) {
     fileInput.value = "";
   });
 
-  const dropText = h("div", { class: "drop-area-text", text: "Drag and drop a private key file to import" });
-  const dropIcon = icon("file-download-outlined", 26);
-  const drop = h("div", { class: "drop-area" }, dropIcon, dropText);
+  const drop = h(
+    "button",
+    { type: "button", class: "drop-area", onClick: () => fileInput.click() },
+    icon("upload-file", 22),
+    h("b", { text: "Choose a key file" }),
+    h("span", { text: "or drop it here" }),
+  );
   drop.addEventListener("dragover", (event) => {
     event.preventDefault();
     drop.classList.add("is-dragging");
@@ -305,26 +276,18 @@ function keyForm(app, panel, identity, onDelete) {
     if (file) readFile(file);
   });
 
-  const footer = h("div", { class: "panel-footer is-loading" }, h("div", { class: "spinner" }));
-  const saveButton = button({ icon: "check", label: "Save key", block: true, className: "btn-h36", onClick: save });
-  const showSaveButton = () => {
-    footer.className = "panel-footer";
-    footer.replaceChildren(saveButton);
-  };
-
+  const saveButton = button({ label: "Save key", block: true, disabled: editing, onClick: save });
   if (editing) {
     store.vault.decrypt(identity.encryptedKeyPem).then((pem) => {
       if (pem != null) privateKey.value = pem;
-      showSaveButton();
+      saveButton.disabled = false;
     });
-  } else {
-    showSaveButton();
   }
 
   async function save() {
     const pem = privateKey.value.trim();
     if (!pem) {
-      privateKey.setError("Private key is required");
+      privateKey.setError("Paste a private key or choose a file");
       return;
     }
     const secret = passphrase.value;
@@ -345,33 +308,25 @@ function keyForm(app, panel, identity, onDelete) {
     if (ok) panel.close();
   }
 
-  const layout = panelLayout({
+  const extra = [publicKey.el, gap(12), certificate.el];
+  return panelLayout({
+    header: panelHeader({
+      tile: tile("vpn-key-outlined"),
+      title: editing ? identity.name : "Add a key",
+      subtitle: editing ? [keyType(identity), identity.comment].filter(Boolean).join(", ") || "SSH key" : "A key you already have",
+      onClose: () => panel.close(),
+    }),
     children: [
-      panelHeader({
-        title: editing ? "Edit key" : "New key",
-        subtitle: editing ? identity.comment || null : "Enter a private key manually or import one from a file.",
-        onClose: () => panel.close(),
-        actions: editing ? [iconButton({ icon: "delete-outline", size: 19, tooltip: "Delete key", onClick: onDelete })] : [],
-      }),
-      sectionLabel("KEY FIELDS"),
-      label.el,
-      gap(12),
-      privateKey.el,
-      gap(12),
-      publicKey.el,
-      gap(12),
-      certificate.el,
-      sectionLabel("PASSPHRASE"),
-      passphrase.el,
-      sectionLabel("KEY FILE IMPORT"),
-      drop,
-      gap(10),
-      button({ variant: "outlined", icon: "upload-file", label: "Import from key file", block: true, className: "btn-h36", onClick: () => fileInput.click() }),
-      fileInput,
+      h("section", { class: "step" }, label.el, gap(12), !editing && [drop, gap(12)], privateKey.el, gap(12), passphrase.el, fileInput),
+      editing ? h("section", { class: "step" }, extra, gap(12), drop) : moreOptions("Public key, certificate", extra),
+    ],
+    footer: [
+      editing
+        ? button({ danger: true, icon: "delete-outline", iconSize: 18, tooltip: "Delete key", className: "btn-square", onClick: onDelete })
+        : button({ variant: "outlined", label: "Cancel", onClick: () => panel.close() }),
+      saveButton,
     ],
   });
-  layout.append(footer);
-  return layout;
 }
 
 function generateForm(app, panel, onGenerated) {
@@ -381,51 +336,35 @@ function generateForm(app, panel, onGenerated) {
   let cipher = "aes256-ctr";
   let generating = false;
 
-  const label = textField({ label: "Label (optional)", hint: "e.g. My Production Key" });
-  const rounds = textField({ label: "Rounds", value: "100", inputMode: "numeric", onInput: () => rounds.setError(null) });
-  const passphrase = textField({ label: "Passphrase", hint: "Leave empty for no passphrase", reveal: true });
+  const label = textField({ label: "Name", optional: true, hint: "Work laptop", autofocus: true });
+  const rounds = textField({ label: "Rounds", helper: "More rounds make a passphrase harder to guess, but slower to check", value: "100", inputMode: "numeric", onInput: () => rounds.setError(null) });
+  const passphrase = textField({ label: "Passphrase", optional: true, hint: "Leave empty for no passphrase", reveal: "passphrase" });
   const savePassphrase = switchTile({
     title: "Save passphrase",
-    subtitle: "Store the passphrase with the key so you are not prompted for it when connecting.",
+    subtitle: "So you are not asked for it when connecting",
     checked: true,
-    className: "is-dense",
   });
 
-  const infoText = h("span", { class: "info-note-text" });
+  const infoText = h("p", { class: "note" });
   const options = h("div", { class: "stack" });
-  const caption = (text) => h("div", { class: "panel-caption", text });
+  const choice = (label, control) => h("div", { class: "field" }, h("span", { class: "tf-label", text: label }), control.el);
+  const sizes = (label, values, value, onChange) => choice(label, segmented({ options: values.map((v) => ({ value: v, label: String(v) })), value, onChange }));
 
   const renderType = () => {
     infoText.textContent = KEY_TYPES.find((t) => t.value === type).info;
     if (type === "ED25519") {
-      options.replaceChildren(
-        rounds.el,
-        gap(6),
-        h("div", {
-          class: "panel-help",
-          text: "Number of KDF rounds when saving ED25519 key. Higher numbers can increase protection of the private key but slower passphrase verification.",
-        }),
-      );
+      options.replaceChildren(rounds.el);
     } else if (type === "ECDSA") {
-      options.replaceChildren(
-        caption("ELLIPTIC CURVE SIZE"),
-        gap(6),
-        segmented({ small: true, options: [521, 384, 256].map((v) => ({ value: v, label: String(v) })), value: curve, onChange: (v) => (curve = v) }).el,
-      );
+      options.replaceChildren(sizes("Size", [521, 384, 256], curve, (v) => (curve = v)));
     } else if (type === "RSA") {
-      options.replaceChildren(
-        caption("KEY SIZE"),
-        gap(6),
-        segmented({ small: true, options: [4096, 2048, 1024].map((v) => ({ value: v, label: String(v) })), value: rsaBits, onChange: (v) => (rsaBits = v) }).el,
-      );
+      options.replaceChildren(sizes("Size", [4096, 2048, 1024], rsaBits, (v) => (rsaBits = v)));
     } else {
-      options.replaceChildren(caption("PARAMETER SET"), gap(6), segmented({ small: true, options: [87, 65, 44].map((v) => ({ value: v, label: String(v) })), value: 87 }).el);
+      options.replaceChildren(sizes("Strength", [87, 65, 44], 87));
     }
   };
   renderType();
 
   const typeControl = segmented({
-    small: true,
     options: KEY_TYPES,
     value: type,
     onChange: (value) => {
@@ -434,7 +373,7 @@ function generateForm(app, panel, onGenerated) {
     },
   });
 
-  const generateButton = button({ icon: "vpn-key-outlined", label: "Generate & save", block: true, className: "btn-h36", onClick: generate });
+  const generateButton = button({ label: "Create key", block: true, onClick: generate });
 
   async function generate() {
     if (generating) return;
@@ -456,7 +395,7 @@ function generateForm(app, panel, onGenerated) {
 
     generating = true;
     generateButton.disabled = true;
-    generateButton.replaceChildren(h("div", { class: "spinner is-small" }), h("span", { class: "btn-label", text: "Generate & save" }));
+    generateButton.replaceChildren(h("div", { class: "spinner is-small" }), h("span", { class: "btn-label", text: "Creating" }));
     try {
       const comment = label.value.trim() || "connexia";
       const generated = await generateSshKey({ type, bits: type === "ECDSA" ? curve : rsaBits, comment });
@@ -480,30 +419,17 @@ function generateForm(app, panel, onGenerated) {
     } finally {
       generating = false;
       generateButton.disabled = false;
-      generateButton.replaceChildren(icon("vpn-key-outlined", 16), h("span", { class: "btn-label", text: "Generate & save" }));
+      generateButton.replaceChildren(h("span", { class: "btn-label", text: "Create key" }));
     }
   }
 
   return panelLayout({
+    header: panelHeader({ tile: tile("vpn-key-outlined"), title: "Create key", subtitle: "Made in your browser and saved encrypted", onClose: () => panel.close() }),
     children: [
-      panelHeader({ title: "Create SSH key", subtitle: "Generate a new key pair inside Connexia.", onClose: () => panel.close() }),
-      sectionLabel("KEY CONFIGURATION"),
-      label.el,
-      gap(12),
-      typeControl.el,
-      gap(10),
-      h("div", { class: "info-note" }, icon("info-outline", 15), infoText),
-      gap(12),
-      options,
-      sectionLabel("PASSPHRASE & ENCRYPTION"),
-      passphrase.el,
-      gap(12),
-      caption("CIPHER"),
-      gap(6),
-      segmented({ small: true, options: CIPHERS, value: cipher, onChange: (v) => (cipher = v) }).el,
-      gap(4),
-      savePassphrase.el,
+      step(1, "Key", [label.el, gap(12), typeControl.el, gap(8), infoText]),
+      step(2, "Protection", [passphrase.el, gap(14), savePassphrase.el]),
+      moreOptions("Size, encryption", [options, gap(12), choice("Encryption", segmented({ options: CIPHERS, value: cipher, onChange: (v) => (cipher = v) }))]),
     ],
-    footer: generateButton,
+    footer: [button({ variant: "outlined", label: "Cancel", onClick: () => panel.close() }), generateButton],
   });
 }

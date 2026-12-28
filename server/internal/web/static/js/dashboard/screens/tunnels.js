@@ -1,36 +1,25 @@
-import { h, isTouch, uuid } from "../dom.js";
-import { enableBandSelection } from "../selection.js";
+import { h, icon, osIconName, uuid } from "../dom.js";
 import * as store from "../store.js";
 import {
-  button, cardAction, confirmDialog, copyToClipboard, emptyState, needsApp, openPanel, panelHeader, panelLayout,
-  selectField, showMenu, snackbar, switchTile, textField,
+  button, confirmDialog, copyToClipboard, emptyState, iconButton, noResults, openPanel, panelHeader, panelLayout, selectField,
+  segmented, snackbar, switchTile, textField,
 } from "../ui.js";
-import { card, gap, grid, markSelected, modKey, replaceKeepingScroll, searchBox, tile, trackHover } from "./common.js";
+import {
+  gap, moreButton, multiSelect, onRightClick, openMenu, page, plural, replaceKeepingScroll, searchBox, step, tile, trackHover,
+} from "./common.js";
 
-const TYPE_ICONS = { dynamic: "hub-outlined", remote: "arrow-outward-outlined" };
+const TYPES = {
+  local: { label: "Local", icon: "input-outlined", help: "Opens a service of the server on your computer." },
+  remote: { label: "Remote", icon: "arrow-outward-outlined", help: "Opens a service of your computer on the server." },
+  dynamic: { label: "Proxy", icon: "hub-outlined", help: "Sends any traffic through the server (SOCKS5 proxy)." },
+};
 
-const portLabel = (tunnel) => (tunnel.bindPort == null ? "auto" : String(tunnel.bindPort));
-
-function ruleText(tunnel) {
-  const port = portLabel(tunnel);
-  switch (tunnel.type) {
-    case "local": {
-      const target = tunnel.targetHost;
-      const isLocal = !target || target === "localhost" || target === "127.0.0.1";
-      return `${tunnel.bindAddress}:${port} → ${isLocal ? "" : target + ":"}${tunnel.targetPort ?? 0}`;
-    }
-    case "dynamic":
-      return `SOCKS5 ${tunnel.bindAddress}:${port}`;
-    case "remote":
-      return `remote ${tunnel.bindAddress}:${port}`;
-    default:
-      return tunnel.type;
-  }
-}
+const typeOf = (tunnel) => TYPES[tunnel.type] ?? TYPES.local;
+const at = (address, port) => `${!address || address === "127.0.0.1" ? "localhost" : address}:${port ?? "any port"}`;
 
 function copyEndpoint(tunnel) {
   if (tunnel.bindPort == null) {
-    snackbar("Start the tunnel to get its bound port", 2000);
+    snackbar("This tunnel gets a free port when it starts", 2000);
     return;
   }
   const text = `${tunnel.bindAddress}:${tunnel.bindPort}`;
@@ -39,70 +28,29 @@ function copyEndpoint(tunnel) {
 
 export function createTunnelsScreen(app) {
   let query = "";
-  let visible = false;
   let panel = null;
-  const multi = new Set();
 
-  const search = searchBox("Search tunnels...", (value) => {
+  const search = searchBox("Search tunnels", (value) => {
     query = value;
     render();
   });
-  const toolbar = h(
-    "div",
-    { class: "toolbar" },
-    search.el,
-    h("div", { class: "toolbar-actions" }, button({ icon: "add", label: "New tunnel", size: "toolbar", onClick: () => openEditor(null) })),
-  );
-  const scroll = h("div", { class: "scroll" });
-  const body = h("div", { class: "screen-body" }, scroll);
-  const el = h("section", { class: "screen" }, toolbar, body);
-  const hover = trackHover(scroll);
-
-  enableBandSelection(scroll, {
-    layer: body,
-    getSelected: () => multi,
-    onChange: (next) => {
-      multi.clear();
-      next.forEach((key) => multi.add(key));
-      refreshSelection();
-    },
-    onEmptyClick: () => {
-      if (multi.size === 0) return;
-      multi.clear();
-      refreshSelection();
-    },
+  const view = page({
+    title: "Tunnels",
+    sub: "Set them up here. They run on your computer, in the Connexia app.",
+    actions: button({ icon: "add", iconSize: 18, label: "New tunnel", onClick: () => openEditor(null) }),
+    tools: search.el,
   });
-
-  function refreshSelection() {
-    markSelected(scroll, (key) => multi.has(key));
-    syncSelectionBar();
-  }
-
-  function syncSelectionBar() {
-    if (!visible || multi.size === 0) {
-      app.selectionBar.hide();
-      return;
-    }
-    app.selectionBar.show({
-      count: multi.size,
-      actions: [
-        { icon: "play-arrow", label: "Start", onClick: () => needsApp("Starting a tunnel") },
-        { icon: "refresh", label: "Restart", onClick: () => needsApp("Restarting a tunnel") },
-        { icon: "stop", label: "Stop", onClick: () => needsApp("Stopping a tunnel") },
-        { icon: "delete-outline", label: "Delete", danger: true, onClick: deleteSelection },
-      ],
-      onClose: () => {
-        multi.clear();
-        refreshSelection();
-      },
-    });
-  }
+  const hover = trackHover(view.scroll);
+  const select = multiSelect(view, app, {
+    isMarked: (key) => panel?.targetId === key,
+    actions: () => [{ icon: "delete-outline", label: "Delete", danger: true, onClick: deleteSelection }],
+  });
 
   function render() {
     const tunnels = store.data().tunnels;
     const q = query.trim().toLowerCase();
     const filtered = tunnels
-      .filter((t) => !q || [t.name, t.type, t.bindAddress].some((v) => (v || "").toLowerCase().includes(q)))
+      .filter((t) => !q || [t.name, t.type, t.bindAddress, t.targetHost, hostOf(t)?.name, t.address].some((v) => (v || "").toLowerCase().includes(q)))
       .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
 
     let nodes;
@@ -111,106 +59,103 @@ export function createTunnelsScreen(app) {
         emptyState({
           icon: "lan-outlined",
           title: "No tunnels yet",
-          message: "Set up SSH port forwarding rules that outlive any single session.",
-          action: button({ icon: "add", label: "Create your first tunnel", size: "toolbar", onClick: () => openEditor(null) }),
+          message: "A tunnel lets you use a service that only the server can reach, like a database, as if it ran on your own computer.",
+          action: button({ icon: "add", iconSize: 18, label: "New tunnel", onClick: () => openEditor(null) }),
         }),
       ];
     } else if (filtered.length === 0) {
-      nodes = [h("div", { class: "no-matches", text: "No matches" })];
+      nodes = [noResults("Nothing matches your search")];
     } else {
-      nodes = [grid(filtered.map(tunnelCard), { rowHeight: 64, padding: "top" })];
+      nodes = [h("div", { class: "tunnels" }, filtered.map(tunnelCard))];
     }
-    replaceKeepingScroll(scroll, nodes);
-    syncSelectionBar();
+    replaceKeepingScroll(view, nodes);
+    select.redrawn(filtered.map((t) => t.id));
+  }
+
+  const hostOf = (tunnel) => (tunnel.hostId ? store.data().hosts.find((host) => host.id === tunnel.hostId) : null);
+
+  // Your computer, the server and the service, in the order the traffic goes.
+  function route(tunnel) {
+    const host = hostOf(tunnel);
+    const stopAt = (iconName, text, mono) => h("span", { class: ["route-stop", mono && "mono"] }, icon(iconName, 15), h("span", { class: "ellipsis", text }));
+    const server = stopAt(osIconName(host?.os), host?.name ?? tunnel.address ?? "Missing host");
+    const line = () => h("i", { class: "route-line" });
+    const entry = at(tunnel.bindAddress, tunnel.bindPort);
+    const target = at(tunnel.targetHost, tunnel.targetPort);
+    const stops =
+      tunnel.type === "remote"
+        ? [stopAt("language", `${host?.name ?? tunnel.address ?? "server"}:${tunnel.bindPort ?? "any port"}`, true), line(), stopAt("computer-outlined", target, true)]
+        : tunnel.type === "dynamic"
+          ? [stopAt("computer-outlined", entry, true), line(), server, line(), stopAt("language", "Any address")]
+          : [stopAt("computer-outlined", entry, true), line(), server, line(), stopAt("storage-outlined", target, true)];
+    return h("div", { class: "route" }, stops);
   }
 
   function tunnelCard(tunnel) {
-    const rule = ruleText(tunnel);
-    const ruleEl = h("span", {
-      class: "card-sub is-rule",
-      text: rule,
-      "data-tip": `${rule}\nClick to copy`,
-      "data-tip-wait": "500",
-      onClick: (event) => {
-        event.stopPropagation();
-        copyEndpoint(tunnel);
-      },
-    });
-    return card({
-      key: tunnel.id,
-      selected: multi.has(tunnel.id),
-      tile: tile(TYPE_ICONS[tunnel.type] || "input-outlined"),
-      title: tunnel.name,
-      sub: ruleEl,
-      action: cardAction({ icon: "play-arrow-rounded", tooltip: "Start", onClick: () => needsApp("Starting a tunnel") }),
-      actionOnTouch: true,
-      onClick: (event) => {
-        if (modKey(event)) {
-          if (multi.has(tunnel.id)) multi.delete(tunnel.id);
-          else multi.add(tunnel.id);
-        } else if (multi.size > 0) {
-          multi.clear();
-        } else if (isTouch) {
-          openEditor(tunnel);
-        }
-        refreshSelection();
-      },
-      onMenu: (x, y) =>
-        showMenu({
-          x,
-          y,
-          items: [
-            { icon: "edit-outlined", label: "Edit", onSelect: () => openEditor(tunnel) },
-            { icon: "play-arrow-outlined", label: "Start", onSelect: () => needsApp("Starting a tunnel") },
-            { icon: "refresh-outlined", label: "Restart", onSelect: () => needsApp("Restarting a tunnel") },
-            {
-              icon: "content-copy-outlined",
-              label: tunnel.bindPort == null ? "Copy endpoint" : `Copy ${tunnel.bindPort}`,
-              onSelect: () => copyEndpoint(tunnel),
-            },
-            {
-              icon: "delete-outline",
-              label: "Delete",
-              danger: true,
-              onSelect: () =>
-                app.save((d) => {
-                  d.tunnels = d.tunnels.filter((t) => t.id !== tunnel.id);
-                }),
-            },
-          ].map((item) => ({ ...item, iconSize: 15, className: "is-small" })),
-        }),
+    const open = (where) => tunnelMenu(tunnel, where);
+    const copy = iconButton({ icon: "content-copy-outlined", size: 17, tooltip: "Copy the address", onClick: () => copyEndpoint(tunnel) });
+    copy.addEventListener("click", (event) => event.stopPropagation());
+    const card = h(
+      "article",
+      { class: "tunnel-card", dataset: { key: tunnel.id }, onClick: select.click(tunnel.id, () => openEditor(tunnel)) },
+      h(
+        "div",
+        { class: "tunnel-head" },
+        h("div", { class: "card-text" }, h("b", { text: tunnel.name }), h("small", { text: typeOf(tunnel).label + (tunnel.autoStart ? ", starts with the app" : "") })),
+        copy,
+        moreButton(tunnel.name, open),
+      ),
+      route(tunnel),
+      tunnel.notes && h("p", { class: "tunnel-notes ellipsis", text: tunnel.notes }),
+    );
+    return onRightClick(card, open);
+  }
+
+  function tunnelMenu(tunnel, where) {
+    openMenu(where, [
+      { icon: "edit-outlined", label: "Edit", onSelect: () => openEditor(tunnel) },
+      { icon: "content-copy-outlined", label: "Copy the address", onSelect: () => copyEndpoint(tunnel) },
+      select.menuItem(tunnel.id),
+      "divider",
+      { icon: "delete-outline", label: "Delete", danger: true, onSelect: () => deleteTunnel(tunnel) },
+    ]);
+  }
+
+  async function deleteTunnel(tunnel) {
+    if (!(await confirmDialog({ title: "Delete tunnel?", message: `Delete "${tunnel.name}"? This cannot be undone.` }))) return;
+    app.save((d) => {
+      d.tunnels = d.tunnels.filter((t) => t.id !== tunnel.id);
     });
   }
 
   async function deleteSelection() {
-    const ids = [...multi];
+    const ids = [...select.picked];
     if (ids.length === 0) return;
     const confirmed = await confirmDialog({
-      title: "Delete tunnels",
-      message: `Delete ${ids.length} tunnel${ids.length === 1 ? "" : "s"}? Running tunnels will be stopped.`,
+      title: "Delete tunnels?",
+      message: `Delete ${plural(ids.length, "tunnel")}? This cannot be undone.`,
     });
     if (!confirmed) return;
     await app.save((d) => {
       d.tunnels = d.tunnels.filter((t) => !ids.includes(t.id));
     });
-    multi.clear();
-    render();
   }
 
   function openEditor(tunnel) {
     panel?.close();
-    panel = openPanel(el, {
-      width: 360,
+    panel = openPanel(view.el, {
       build: (p) => tunnelForm(app, p, tunnel),
       onClose: () => {
         panel = null;
+        select.sync();
       },
     });
     panel.targetId = tunnel?.id ?? null;
+    select.sync();
   }
 
   return {
-    el,
+    el: view.el,
     update() {
       render();
       if (panel?.targetId && !store.data().tunnels.some((t) => t.id === panel.targetId)) {
@@ -218,13 +163,10 @@ export function createTunnelsScreen(app) {
       }
     },
     show() {
-      visible = true;
+      select.show();
       render();
     },
-    hide() {
-      visible = false;
-      multi.clear();
-    },
+    hide: select.hide,
     editHovered() {
       const tunnel = store.data().tunnels.find((t) => t.id === hover.key);
       if (tunnel) openEditor(tunnel);
@@ -240,33 +182,29 @@ function tunnelForm(app, panel, tunnel) {
   let authType = tunnel?.authType ?? "";
   let keyId = tunnel?.keyId ?? null;
 
-  const label = (text) => h("div", { class: "panel-label-small", text: text.toUpperCase() });
-  const name = textField({ label: "Name", value: tunnel?.name, autofocus: true });
-  const typeField = selectField({
-    label: "Type",
+  const name = textField({ label: "Name", hint: "Production database", value: tunnel?.name, autofocus: true, onInput: () => name.setError(null) });
+  const typeHelp = h("p", { class: "note" });
+  const typeField = segmented({
     value: type,
-    options: [
-      { value: "local", label: "Local forward (-L)" },
-      { value: "dynamic", label: "Dynamic / SOCKS5 (-D)" },
-      { value: "remote", label: "Remote forward (-R)" },
-    ],
+    options: Object.entries(TYPES).map(([value, { label, icon: iconName }]) => ({ value, label, icon: iconName })),
     onChange: (value) => {
       type = value;
       renderRule();
     },
   });
   const autoStart = switchTile({
-    title: "Auto-start at launch",
-    subtitle: "Connect this tunnel automatically when Connexia opens.",
+    title: "Start with the app",
+    subtitle: "Runs as soon as Connexia opens",
     checked: tunnel?.autoStart ?? false,
   });
 
-  const serverAddress = textField({ label: "Server address", helper: "SSH server the tunnel connects to.", value: tunnel?.address ?? "" });
-  const serverPort = textField({ label: "Server port", value: tunnel ? String(tunnel.port ?? "") : "", inputMode: "numeric" });
-  const username = textField({ label: "Username", value: tunnel?.username ?? "" });
+  const serverAddress = textField({ label: "Server address", hint: "server.example.com", value: tunnel?.address ?? "" });
+  const serverPort = textField({ label: "Server port", hint: "22", value: tunnel ? String(tunnel.port ?? "") : "", inputMode: "numeric" });
+  const username = textField({ label: "Username", hint: "root", value: tunnel?.username ?? "" });
   const password = textField({
-    label: tunnel?.encryptedPassword != null ? "New password (leave blank to keep)" : "Password",
-    type: "password",
+    label: "Password",
+    hint: tunnel?.encryptedPassword != null ? "Saved. Type here to replace it" : "",
+    reveal: true,
   });
   const standalone = h("div", { class: "stack" });
   const authBox = h("div", { class: "stack" });
@@ -276,7 +214,7 @@ function tunnelForm(app, panel, tunnel) {
       authBox.replaceChildren(gap(10), password.el);
     } else if (authType === "key") {
       const identity = selectField({
-        label: "Identity",
+        label: "SSH key",
         icon: "vpn-key-outlined",
         value: keyId,
         searchable: data.identities.length >= 8,
@@ -291,13 +229,11 @@ function tunnelForm(app, panel, tunnel) {
     }
   };
 
-  const authField = selectField({
-    label: "Authentication",
-    icon: "lock-outline",
+  const authField = segmented({
     value: authType || null,
     options: [
-      { value: "password", label: "Password" },
-      { value: "key", label: "Private key" },
+      { value: "password", label: "Password", icon: "lock-outline" },
+      { value: "key", label: "Key", icon: "vpn-key-outlined" },
     ],
     onChange: (value) => {
       authType = value || "";
@@ -309,19 +245,18 @@ function tunnelForm(app, panel, tunnel) {
   const renderSource = () => {
     standalone.replaceChildren(
       ...(hostId == null
-        ? [gap(10), serverAddress.el, gap(10), serverPort.el, gap(10), authField.el, gap(10), username.el, authBox]
+        ? [gap(12), serverAddress.el, gap(12), h("div", { class: "two-fields" }, username.el, serverPort.el), gap(12), authField.el, authBox]
         : []),
     );
   };
 
   const hostField = selectField({
-    label: "Linked host",
+    label: "Host",
     icon: "dns-outlined",
     value: hostId,
     searchable: data.hosts.length >= 8,
-    helper: "Inherit credentials from this saved host.",
     options: [
-      { value: null, label: "Standalone (no host)", subtitle: "Enter credentials manually below" },
+      { value: null, label: "Another server", subtitle: "Enter its address and sign-in below" },
       ...data.hosts.map((host) => ({ value: host.id, label: host.name, subtitle: `${host.address}:${host.port}` })),
     ],
     onChange: (value) => {
@@ -330,15 +265,27 @@ function tunnelForm(app, panel, tunnel) {
     },
   });
 
-  const bindAddress = textField({ label: "Bind address", helper: "127.0.0.1 = loopback only; 0.0.0.0 = all interfaces.", value: tunnel?.bindAddress ?? "127.0.0.1" });
-  const bindPort = textField({ label: "Bind port", helper: "Leave blank to let the OS pick.", value: tunnel?.bindPort != null ? String(tunnel.bindPort) : "", inputMode: "numeric" });
-  const targetHost = textField({ label: "Target host", helper: "Hostname or IP on the remote side.", value: tunnel?.targetHost ?? "" });
-  const targetPort = textField({ label: "Target port", value: tunnel?.targetPort != null ? String(tunnel.targetPort) : "", inputMode: "numeric" });
+  const bindAddress = textField({ label: "Address", value: tunnel?.bindAddress ?? "127.0.0.1" });
+  const bindPort = textField({ label: "Port", hint: "Any free", value: tunnel?.bindPort != null ? String(tunnel.bindPort) : "", inputMode: "numeric" });
+  const targetHost = textField({ label: "Address", hint: "localhost", value: tunnel?.targetHost ?? "" });
+  const targetPort = textField({ label: "Port", hint: "5432", value: tunnel?.targetPort != null ? String(tunnel.targetPort) : "", inputMode: "numeric" });
+  const from = h("b", { class: "field-group" });
   const target = h("div", { class: "stack" });
   const renderRule = () => {
-    target.replaceChildren(...(type === "local" || type === "remote" ? [gap(10), targetHost.el, gap(10), targetPort.el] : []));
+    typeHelp.textContent = TYPES[type]?.help ?? "";
+    from.textContent = type === "remote" ? "Open on the server" : "Open on your computer";
+    const needsTarget = type === "local" || type === "remote";
+    target.replaceChildren(
+      ...(needsTarget
+        ? [
+            gap(14),
+            h("b", { class: "field-group", text: type === "remote" ? "Send to your computer" : "Send to, seen from the server" }),
+            h("div", { class: "two-fields is-port" }, targetHost.el, targetPort.el),
+          ]
+        : []),
+    );
   };
-  const notes = textField({ hint: "Optional notes…", multiline: true, rows: 3, value: tunnel?.notes ?? "" });
+  const notes = textField({ label: "Notes", hint: "Anything worth remembering", multiline: true, rows: 3, value: tunnel?.notes ?? "" });
 
   renderAuth();
   renderSource();
@@ -346,7 +293,11 @@ function tunnelForm(app, panel, tunnel) {
 
   async function save() {
     const tunnelName = name.value.trim();
-    if (!tunnelName) return;
+    if (!tunnelName) {
+      name.setError("Give the tunnel a name");
+      name.focus();
+      return;
+    }
     const int = (field) => {
       const n = parseInt(field.value.trim(), 10);
       return Number.isNaN(n) ? null : n;
@@ -386,32 +337,26 @@ function tunnelForm(app, panel, tunnel) {
   }
 
   return panelLayout({
+    header: panelHeader({
+      tile: tile("lan-outlined"),
+      title: tunnel ? "Edit tunnel" : "New tunnel",
+      subtitle: "Starts from the Connexia app",
+      onClose: () => panel.close(),
+    }),
     children: [
-      panelHeader({ title: tunnel ? "Edit tunnel" : "New tunnel", onClose: () => panel.close() }),
-      label("General"),
-      gap(6),
-      name.el,
-      gap(10),
-      typeField.el,
-      gap(10),
-      autoStart.el,
-      gap(18),
-      label("Connection source"),
-      gap(6),
-      hostField.el,
-      standalone,
-      gap(18),
-      label("Forward rule"),
-      gap(6),
-      bindAddress.el,
-      gap(10),
-      bindPort.el,
-      target,
-      gap(18),
-      label("Notes"),
-      gap(6),
-      notes.el,
+      step(1, "What it does", [name.el, gap(12), typeField.el, gap(8), typeHelp]),
+      step(2, "Server", [hostField.el, standalone]),
+      step(3, "Ports", [
+        from,
+        h("div", { class: "two-fields is-port" }, bindAddress.el, bindPort.el),
+        h("p", { class: "note", text: "Use 0.0.0.0 to let other computers in your network use it too." }),
+        target,
+      ]),
+      h("section", { class: "step" }, autoStart.el, gap(14), notes.el),
     ],
-    footer: button({ icon: "check", label: "Save tunnel", block: true, className: "btn-h32", onClick: save }),
+    footer: [
+      button({ variant: "outlined", label: "Cancel", onClick: () => panel.close() }),
+      button({ label: "Save tunnel", block: true, onClick: save }),
+    ],
   });
 }

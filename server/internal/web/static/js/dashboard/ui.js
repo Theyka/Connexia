@@ -40,7 +40,7 @@ export function iconButton({ icon: iconName, size = 20, tooltip, onClick, disabl
   );
 }
 
-export function cardAction({ icon: iconName, size = 13.5, tooltip, onClick }) {
+export function cardAction({ icon: iconName, size = 16, tooltip, onClick }) {
   const stop = (event) => event.stopPropagation();
   return h(
     "button",
@@ -79,8 +79,7 @@ function hideTooltip() {
 function showTooltip(target) {
   const text = target.dataset.tip;
   if (!target.isConnected || !text) return;
-  const below = Number(target.dataset.tipBelow);
-  if (below && innerWidth >= below) return;
+  if (target.dataset.tipIn && !document.body.classList.contains(target.dataset.tipIn)) return;
   tooltipEl.textContent = text;
   tooltipEl.classList.add("is-visible");
   const anchor = target.getBoundingClientRect();
@@ -208,6 +207,10 @@ export function showMenu({ x, y, anchor, items, onClose, className }) {
       menu.append(h("div", { class: "menu-divider" }));
       continue;
     }
+    if (item.heading) {
+      menu.append(h("div", { class: "menu-head", text: item.heading }));
+      continue;
+    }
     menu.append(
       h(
         "button",
@@ -240,11 +243,12 @@ export function showMenu({ x, y, anchor, items, onClose, className }) {
 
   const box = menu.getBoundingClientRect();
   let left = x;
-  let top = y - 16;
+  let top = y;
   if (anchor) {
     const rect = anchor.getBoundingClientRect();
-    left = rect.left;
-    top = rect.top;
+    left = rect.left + box.width > innerWidth - 8 ? rect.right - box.width : rect.left;
+    top = rect.bottom + 6;
+    if (top + box.height > innerHeight - 8 && rect.top - box.height - 6 >= 8) top = rect.top - box.height - 6;
   }
   left = Math.max(8, Math.min(left, innerWidth - box.width - 8));
   top = Math.max(8, Math.min(top, innerHeight - box.height - 8));
@@ -255,8 +259,12 @@ export function showMenu({ x, y, anchor, items, onClose, className }) {
 
 let fieldCounter = 0;
 
+function fieldLabel(text, optional, htmlFor) {
+  return h("label", { class: "tf-label", htmlFor }, text, optional && h("em", { text: " optional" }));
+}
+
 export function textField({
-  label, hint, value = "", type = "text", multiline = false, rows = 4, mono = false, helper,
+  label, optional, hint, value = "", type = "text", multiline = false, rows = 4, mono = false, helper,
   prefixIcon, reveal, clearable, maxLength, inputMode, autofocus, className, onInput, onEnter,
 }) {
   const id = "field-" + ++fieldCounter;
@@ -276,16 +284,15 @@ export function textField({
   if (autofocus) input.setAttribute("autofocus", "");
 
   const box = h("div", {
-    class: ["tf", label && "has-label", multiline && "is-multiline", mono && "is-mono", prefixIcon && "has-prefix", className],
+    class: ["tf", multiline && "is-multiline", mono && "is-mono", prefixIcon && "has-prefix", className],
   });
-  if (prefixIcon) box.append(h("span", { class: "tf-prefix" }, icon(prefixIcon, 18)));
+  if (prefixIcon) box.append(h("span", { class: "tf-prefix" }, icon(prefixIcon, 17)));
   box.append(input);
-  if (label) box.append(h("label", { class: "tf-label", htmlFor: id, text: label }));
-  box.append(h("fieldset", { class: "tf-outline", "aria-hidden": "true" }, h("legend", {}, label ? h("span", { text: label }) : null)));
+  if (!label && hint) input.setAttribute("aria-label", hint);
 
   if (reveal) {
     const noun = reveal === true ? "password" : reveal;
-    const size = noun === "passphrase" ? 19 : 16;
+    const size = 17;
     const toggle = iconButton({ icon: "visibility-outlined", size, tooltip: "Show " + noun, className: "tf-suffix" });
     toggle.addEventListener("click", () => {
       const hidden = input.type === "password";
@@ -299,7 +306,8 @@ export function textField({
 
   let clearButton = null;
   if (clearable) {
-    clearButton = iconButton({ icon: "clear", size: 18, className: "tf-suffix" });
+    clearButton = iconButton({ icon: "clear", size: 16, className: "tf-suffix" });
+    clearButton.setAttribute("aria-label", "Clear");
     clearButton.addEventListener("click", () => {
       input.value = "";
       sync();
@@ -311,7 +319,7 @@ export function textField({
 
   const helperEl = h("div", { class: "tf-helper", text: helper || "" });
   helperEl.hidden = !helper;
-  const el = h("div", { class: "field" }, box, helperEl);
+  const el = h("div", { class: "field" }, label && fieldLabel(label, optional, id), box, helperEl);
 
   const autosize = () => {
     if (!multiline || !input.isConnected) return;
@@ -374,27 +382,28 @@ export function textField({
 }
 
 function fieldTrigger({ label, iconName }) {
-  const valueEl = h("div", { class: "sf-value" });
+  const valueEl = h("span", { class: "sf-value" });
   const chevron = h("span", { class: "sf-chevron" }, icon("keyboard-arrow-down", 18));
   const trigger = h(
     "button",
-    { type: "button", class: "sf" },
+    { type: "button", id: "field-" + ++fieldCounter, class: "sf" },
     iconName && icon(iconName, 16, "sf-icon"),
-    h("span", { class: "sf-text" }, h("span", { class: "sf-label", text: label.toUpperCase() }), valueEl),
+    valueEl,
     chevron,
   );
   const setOpen = (open) => {
     trigger.classList.toggle("is-open", open);
     chevron.replaceChildren(icon(open ? "keyboard-arrow-up" : "keyboard-arrow-down", 18));
   };
-  return { trigger, valueEl, setOpen };
+  return { trigger, valueEl, setOpen, labelEl: label && fieldLabel(label, false, trigger.id) };
 }
 
-function fieldWrapper(trigger, helper) {
-  const helperEl = h("div", { class: "tf-helper sf-helper", text: helper || "" });
+function fieldWrapper(trigger, helper, labelEl) {
+  const helperEl = h("div", { class: "tf-helper", text: helper || "" });
   helperEl.hidden = !helper;
-  const el = h("div", { class: "field" }, trigger, helperEl);
+  const el = h("div", { class: "field" }, labelEl, trigger, helperEl);
   const setError = (message) => {
+    trigger.classList.toggle("is-error", Boolean(message));
     helperEl.classList.toggle("is-error", Boolean(message));
     helperEl.textContent = message || helper || "";
     helperEl.hidden = !(message || helper);
@@ -405,8 +414,8 @@ function fieldWrapper(trigger, helper) {
 export function selectField({ label, icon: iconName, value, options, helper, searchable, onChange }) {
   let current = value;
   let items = options;
-  const { trigger, valueEl, setOpen } = fieldTrigger({ label, iconName });
-  const { el, setError } = fieldWrapper(trigger, helper);
+  const { trigger, valueEl, setOpen, labelEl } = fieldTrigger({ label, iconName });
+  const { el, setError } = fieldWrapper(trigger, helper, labelEl);
 
   const render = () => {
     const selected = items.find((o) => o.value === current);
@@ -503,8 +512,8 @@ export function selectField({ label, icon: iconName, value, options, helper, sea
 
 export function keySelectField({ value, identities, onChange, label = "Private key" }) {
   let current = value;
-  const { trigger, valueEl, setOpen } = fieldTrigger({ label, iconName: "vpn-key-outlined" });
-  const { el, setError } = fieldWrapper(trigger, null);
+  const { trigger, valueEl, setOpen, labelEl } = fieldTrigger({ label, iconName: "vpn-key-outlined" });
+  const { el, setError } = fieldWrapper(trigger, null, labelEl);
 
   const render = () => {
     const selected = identities.find((i) => i.id === current);
@@ -520,7 +529,6 @@ export function keySelectField({ value, identities, onChange, label = "Private k
       className: "menu-keys",
       onClose: () => setOpen(false),
       items: identities.map((identity) => ({
-        className: "menu-item-tall",
         render: () => {
           const selected = identity.id === current;
           return [
@@ -555,9 +563,9 @@ export function keySelectField({ value, identities, onChange, label = "Private k
   };
 }
 
-export function segmented({ options, value, onChange, small }) {
+export function segmented({ options, value, onChange }) {
   let current = value;
-  const el = h("div", { class: ["seg", small && "seg-small"], role: "radiogroup" });
+  const el = h("div", { class: "seg", role: "radiogroup" });
   const render = () => {
     el.replaceChildren(
       ...options.map((option) =>
@@ -574,7 +582,7 @@ export function segmented({ options, value, onChange, small }) {
               onChange?.(option.value);
             },
           },
-          option.icon && icon(option.icon, 13),
+          option.icon && icon(option.icon, 15),
           h("span", { text: option.label }),
         ),
       ),
@@ -626,7 +634,7 @@ export function checkboxTile({ label, checked, onChange, trailingIcon }) {
   return { el, input: control.input };
 }
 
-export function openPanel(host, { width = 320, build, onClose }) {
+export function openPanel(host, { width = 348, build, onClose }) {
   const backdrop = h("div", { class: "panel-backdrop" });
   const el = h("aside", { class: "panel", style: { width: `min(${width}px, 100%)` } });
   const panel = {
@@ -649,31 +657,27 @@ export function openPanel(host, { width = 320, build, onClose }) {
   return panel;
 }
 
-export function panelHeader({ title, subtitle, onClose, actions = [], status }) {
+export function panelHeader({ tile, title, subtitle, onClose, actions = [], status }) {
   return h(
-    "div",
+    "header",
     { class: "panel-header" },
-    h(
-      "div",
-      { class: "panel-header-row" },
-      h("div", { class: "panel-title", text: title }),
-      status,
-      actions,
-      iconButton({ icon: "close", size: 20, tooltip: "Close", onClick: onClose }),
-    ),
-    subtitle && h("div", { class: "panel-subtitle", text: subtitle }),
+    tile,
+    h("div", { class: "panel-titles" }, h("h2", { text: title }), subtitle && h("p", { text: subtitle })),
+    status,
+    actions,
+    iconButton({ icon: "close", size: 18, tooltip: "Close", onClick: onClose }),
   );
 }
 
-export function panelLayout({ children, footer }) {
-  return h("div", { class: "panel-layout" }, h("div", { class: "panel-scroll" }, children), footer && h("div", { class: "panel-footer" }, footer));
+export function panelLayout({ header, children, footer }) {
+  return h("div", { class: "panel-layout" }, header, h("div", { class: "panel-scroll" }, children), footer && h("div", { class: "panel-footer" }, footer));
 }
 
-export function emptyState({ icon: iconName, title, message, action, roomy }) {
+export function emptyState({ icon: iconName, title, message, action }) {
   return h(
     "div",
-    { class: ["empty", roomy && "is-roomy"] },
-    h("div", { class: "empty-icon" }, icon(iconName, 30)),
+    { class: "empty" },
+    h("div", { class: "empty-icon" }, h("span", { class: "tile" }, icon(iconName, 28))),
     h("div", { class: "empty-title", text: title }),
     message && h("div", { class: "empty-message", text: message }),
     action,
@@ -681,21 +685,7 @@ export function emptyState({ icon: iconName, title, message, action, roomy }) {
 }
 
 export function noResults(text) {
-  return h("div", { class: "no-results" }, icon("search-off", 40), h("div", { class: "no-results-text", text }));
-}
-
-export function sectionHeader(text) {
-  return h("div", { class: "section-header", text: text.toUpperCase() });
-}
-
-export function cardGrid({ rowHeight, maxExtent = 300, gap = 10 }) {
-  const grid = h("div", { class: "card-grid", style: { "--row-height": rowHeight + "px", "--gap": gap + "px" } });
-  new ResizeObserver(([entry]) => {
-    const width = entry.contentRect.width;
-    const columns = Math.max(1, Math.ceil(width / (maxExtent + gap)));
-    grid.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
-  }).observe(grid);
-  return grid;
+  return h("div", { class: "no-results" }, icon("search-off", 32), h("div", { text }));
 }
 
 export async function copyToClipboard(text, message) {
@@ -707,16 +697,11 @@ export async function copyToClipboard(text, message) {
   }
 }
 
+// Two prompts, > and <, that meet and make the X in Connexia.
 export function connexiaMark(size = 40) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 64 64");
   svg.setAttribute("aria-hidden", "true");
-  svg.innerHTML =
-    '<path class="c" d="M46.5 19.5a17.7 17.7 0 1 0 0 25" stroke-width="8"/>' +
-    '<path d="m30 24.5 7.5 7.5-7.5 7.5" stroke-width="7"/>';
+  svg.innerHTML = '<path d="m14 17 13.5 15L14 47"/><path d="M50 17 36.5 32 50 47"/>';
   return h("span", { class: "mark", style: { "--size": size + "px" } }, svg);
-}
-
-export function needsApp(what) {
-  snackbar(`${what} needs an SSH connection, which the web dashboard can't open yet. Use the Connexia app.`);
 }

@@ -17,6 +17,19 @@
     root.dataset.theme = choice || (system.matches ? "dark" : "light");
   }
 
+  function choose(choice) {
+    try {
+      if (choice) localStorage.setItem(KEY, choice);
+      else localStorage.removeItem(KEY);
+    } catch (e) {
+      /* Storage is blocked: the choice lasts until the page reloads. */
+    }
+    apply(choice);
+  }
+
+  // Used by the dashboard settings: "light", "dark" or null to follow the system.
+  window.connexiaTheme = { get: saved, set: choose };
+
   apply(saved());
   system.addEventListener("change", function () {
     apply(saved());
@@ -27,12 +40,6 @@
   });
   document.addEventListener("click", function (e) {
     if (!e.target.closest("[data-theme-toggle]")) return;
-    var next = root.dataset.theme === "dark" ? "light" : "dark";
-    try {
-      localStorage.setItem(KEY, next);
-    } catch (err) {
-      /* Storage is blocked: the choice lasts until the page reloads. */
-    }
-    apply(next);
+    choose(root.dataset.theme === "dark" ? "light" : "dark");
   });
 })();

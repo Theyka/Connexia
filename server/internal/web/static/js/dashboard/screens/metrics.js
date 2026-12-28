@@ -1,16 +1,19 @@
-import { h, icon, osIconName } from "../dom.js";
+import { fmt, h, icon, osIconName } from "../dom.js";
 import { hottestTemp } from "../metrics/collect.js";
 import { metricsController, watchlistOf } from "../metrics/controller.js";
 import { promptCredentials } from "../ssh/client.js";
 import * as store from "../store.js";
-import { button, checkbox, iconButton, openDialog, snackbar, textField } from "../ui.js";
-import { colorFromInt } from "./common.js";
+import { button, checkbox, confirmDialog, emptyState, iconButton, noResults, openDialog, segmented, snackbar, textField } from "../ui.js";
+import { colorFromInt, filterChips, heading, moreButton, onRightClick, openMenu, page as createPage, tile } from "./common.js";
 
 const LEVEL_COLOR = { good: "var(--success)", warn: "var(--warning)", bad: "var(--danger)" };
+const LEVEL_INK = { good: "var(--success-ink)", warn: "var(--warning-ink)", bad: "var(--danger-ink)" };
+const PILL = { good: "is-ok", warn: "is-warn", bad: "is-bad", info: "is-info" };
 const PCT_WORD = { good: "Normal", warn: "High", bad: "Critical" };
+const BAR_COLOR = { ...LEVEL_COLOR, good: "var(--chart)" };
 const LEVEL_ORDER = { good: 0, warn: 1, bad: 2 };
-const TRACK = "color-mix(in srgb, var(--text-faint) 25%, transparent)";
 const spinning = new Set();
+let openTab = "overview"; // stays the same when switching between servers
 
 const clamp = (value, lo, hi) => Math.min(hi, Math.max(lo, value));
 const pctLevel = (pct) => (pct >= 90 ? "bad" : pct >= 80 ? "warn" : "good");
@@ -89,7 +92,7 @@ function healthIssues(s) {
   for (const d of s.disks) {
     if (pctLevel(d.pct) === "good") continue;
     const name = diskName(d) === d.mount ? `Disk ${d.mount}` : `${diskName(d)} (${d.mount})`;
-    issues.push([pctLevel(d.pct), `${name} is ${d.pct >= 90 ? "almost full" : "filling up"} — only ${memF(Math.max(0, d.totalMb - d.usedMb))} free.`]);
+    issues.push([pctLevel(d.pct), `${name} is ${d.pct >= 90 ? "almost full" : "filling up"}, only ${memF(Math.max(0, d.totalMb - d.usedMb))} free.`]);
   }
   const ratio = loadRatio(s);
   if (ratio != null && ratio >= 1) {
@@ -255,20 +258,16 @@ function helpIcon(message) {
   return h("span", { class: "mx-help", "data-tip": message, "data-tip-wait": "250" }, icon("help-outline", 13));
 }
 
-function badge(text, color) {
-  return h("span", { class: "mx-badge", style: { "--c": color }, text });
-}
-
-function pill(iconName, text, color) {
-  return h("span", { class: "mx-pill", style: { "--c": color } }, icon(iconName, 12), h("span", { text }));
+function badge(text, kind) {
+  return h("span", { class: ["pill", PILL[kind]], text });
 }
 
 function bigValue(value, unit) {
-  return h("div", { class: "mx-big" }, h("span", { class: "mx-big-value", text: value }), unit && h("span", { class: "mx-big-unit", text: "  " + unit }));
+  return h("div", { class: "mx-big" }, h("span", { class: "mx-big-value", text: value }), unit && h("span", { class: "mx-big-unit", text: unit }));
 }
 
 function progress(pct, color) {
-  return h("div", { class: "mx-bar", style: { background: TRACK } }, h("div", { class: "mx-bar-fill", style: { width: clamp(pct, 0, 100) + "%", background: color ?? LEVEL_COLOR[pctLevel(pct)] } }));
+  return h("div", { class: "mx-bar" }, h("div", { class: "mx-bar-fill", style: { width: clamp(pct, 0, 100) + "%", background: color ?? BAR_COLOR[pctLevel(pct)] } }));
 }
 
 function errorRow(message) {
@@ -276,7 +275,7 @@ function errorRow(message) {
 }
 
 function spinnerBlock(padding = 18) {
-  return h("div", { class: "mx-spinner-block", style: { padding: padding + "px" } }, h("div", { class: "spinner mx-spinner" }));
+  return h("div", { class: "mx-spinner-block", style: { padding: padding + "px" } }, h("div", { class: "spinner" }));
 }
 
 function metricHead(iconName, title, help, trailing) {
@@ -294,14 +293,16 @@ function metricCard({ icon: iconName, title, help, trailing, children }) {
 }
 
 function sectionHeader(title, subtitle) {
-  return h("div", { class: "mx-section" }, h("div", { class: "mx-section-title", text: title }), h("div", { class: "mx-section-sub", text: subtitle }));
+  return h("div", { class: "mx-section" }, heading(title), h("p", { text: subtitle }));
 }
 
 function cardRow(minWidth, children) {
   const el = h("div", { class: "mx-grid" }, children);
   new ResizeObserver(([entry]) => {
     const count = children.length;
-    let columns = clamp(Math.floor((entry.contentRect.width + 12) / (minWidth + 12)), 1, count);
+    const { width } = entry.contentRect;
+    const min = width < 480 ? minWidth * 0.7 : minWidth; // two small cards still fit next to each other on a phone
+    let columns = clamp(Math.floor((width + 12) / (min + 12)), 1, count);
     while (columns > 1 && count % columns !== 0) columns--;
     el.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
   }).observe(el);
@@ -314,9 +315,10 @@ function iconAction({ key, icon: iconName, tooltip, busy, onClick, refresh }) {
     "button",
     {
       type: "button",
-      class: "mx-action",
+      class: "icon-btn",
       disabled: active,
       "data-tip": active ? "Refreshing…" : tooltip,
+      "aria-label": tooltip,
       onClick: async () => {
         spinning.add(key);
         refresh();
@@ -328,7 +330,7 @@ function iconAction({ key, icon: iconName, tooltip, busy, onClick, refresh }) {
         }
       },
     },
-    active ? h("div", { class: "spinner mx-action-spinner" }) : icon(iconName, 15),
+    active ? h("div", { class: "spinner is-small" }) : icon(iconName, 18),
   );
 }
 
@@ -348,17 +350,23 @@ function statTile({ icon: iconName, title, help, value, unit, caption, level, pc
       { class: "mx-stat-head" },
       icon(iconName, 16),
       h("div", { class: "mx-stat-title" }, h("span", { class: "mx-stat-title-text", text: title }), helpIcon(help)),
-      level && badge(PCT_WORD[level], LEVEL_COLOR[level]),
+      level && badge(PCT_WORD[level], level),
     ),
     sp(12),
     bigValue(value, unit),
     sp(4),
-    h("div", { class: "mx-label mx-caption", text: caption }),
+    h("div", { class: "mx-label", text: caption }),
     pct != null && h("div", { class: "mx-push" }, sp(10), progress(pct)),
   );
 }
 
-function lineChart(series, color) {
+// The date only matters for readings that are not from today.
+function when(ts) {
+  const text = fmt.minute(ts);
+  return fmt.day(ts) === fmt.day(Date.now()) ? text.split(" ")[1] : text;
+}
+
+function lineChart(series, color, onPoint) {
   if (series.length < 2) return h("div", { class: "mx-chart-empty", text: "Not enough readings yet" });
   let pts = series;
   const target = 240;
@@ -391,10 +399,24 @@ function lineChart(series, color) {
     `<svg viewBox="0 0 ${W} 100" preserveAspectRatio="none" aria-hidden="true">${guides}` +
     `<path d="${line}L${W - padX} ${padT + plotH}L${padX} ${padT + plotH}Z" style="fill: color-mix(in srgb, ${color} 14%, transparent)"/>` +
     `<path d="${line}" fill="none" style="stroke: ${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>`;
+  const cursor = h("i", { class: "mx-chart-cursor", hidden: true });
+  wrap.append(cursor, h("div", { class: "mx-chart-times" }, h("span", { text: when(pts[0][0]) }), h("span", { text: when(pts[pts.length - 1][0]) })));
+  wrap.addEventListener("pointermove", (event) => {
+    const box = wrap.getBoundingClientRect();
+    const at = minX + clamp((event.clientX - box.left) / box.width, 0, 1) * span;
+    const point = pts.reduce((best, p) => (Math.abs(p[0] - at) < Math.abs(best[0] - at) ? p : best));
+    cursor.hidden = false;
+    cursor.style.left = `${(x(point[0]) / W) * 100}%`;
+    onPoint(point);
+  });
+  wrap.addEventListener("pointerleave", () => {
+    cursor.hidden = true;
+    onPoint(null);
+  });
   return wrap;
 }
 
-function createDashboard(app, controller, hostId) {
+function createDashboard(app, controller, hostId, menuFor) {
   const parts = [];
   const timers = [];
   const hostOf = () => store.data().hosts.find((entry) => entry.id === hostId);
@@ -429,29 +451,18 @@ function createDashboard(app, controller, hostId) {
     const port = parseInt(host.port, 10) || 22;
     const os = s?.sysInfo?.prettyName ?? "";
     const statusPill =
-      state.pollState === "ok"
-        ? pill("circle", updated ? `Online · updated ${updated}` : "Online", "var(--success)")
-        : state.pollState === "connecting"
-          ? pill("circle", "Connecting…", "var(--warning)")
-          : state.pollState === "error"
-            ? pill("circle", "Offline", "var(--danger)")
-            : pill("circle", "Waiting");
+      state.pollState === "ok" ? badge("Online", "good") : state.pollState === "connecting" ? badge("Connecting", "warn") : state.pollState === "error" ? badge("Offline", "bad") : badge("Waiting");
+    const facts = [`${host.username ? host.username + "@" : ""}${host.address}${port === 22 ? "" : ":" + port}`, os, s?.uptimeSec != null && `running for ${formatUptime(s.uptimeSec)}`, updated && `updated ${updated}`];
     return [
       key,
       h(
         "div",
-        { class: "mx-card mx-header" },
+        { class: "mx-header" },
         h(
           "div",
           { class: "mx-header-row" },
-          h("div", { class: "mx-header-icon" }, icon("dns-outlined", 22)),
-          h(
-            "div",
-            { class: "mx-header-text" },
-            h("div", { class: "mx-header-name", text: host.name }),
-            h("div", { class: "mx-header-sub", text: `${host.username}@${host.address}${port === 22 ? "" : ":" + port}` }),
-          ),
-          button({ variant: "outlined", icon: "terminal", iconSize: 14, label: "Terminal", className: "mx-terminal", onClick: () => app.connect(host) }),
+          h("div", { class: "mx-header-text" }, h("h2", {}, h("span", { class: "ellipsis", text: host.name }), statusPill), h("p", { text: facts.filter(Boolean).join(", ") })),
+          button({ variant: "outlined", size: "small", icon: "terminal", iconSize: 15, label: "Terminal", onClick: () => app.connect(host) }),
           iconAction({
             key: "refresh:" + hostId,
             icon: "refresh",
@@ -460,30 +471,23 @@ function createDashboard(app, controller, hostId) {
             onClick: () => controller.refresh(hostId),
             refresh,
           }),
+          moreButton(host.name, (at) => openMenu(at, menuFor(host))),
         ),
-        h(
-          "div",
-          { class: "mx-pills" },
-          statusPill,
-          s?.uptimeSec != null && pill("schedule", `Running for ${formatUptime(s.uptimeSec)}`),
-          os && pill("computer-outlined", os),
-        ),
-        state.error && h("div", { class: "mx-error-box" }, icon("error-outline", 15), h("span", { text: state.error })),
+        state.error && h("div", { class: "banner is-bad" }, icon("error-outline", 17), h("span", { text: state.error })),
         needs &&
           h(
             "div",
-            { class: "mx-signin" },
+            { class: "banner is-warn" },
             icon("lock-outline", 18),
             h(
               "div",
-              { class: "mx-signin-text" },
-              h("div", { class: "mx-signin-title", text: "Sign-in needed" }),
-              h("div", { class: "mx-cell", text: "Metrics are paused for this server. Enter its username and password; they are kept only until this tab closes." }),
+              { class: "card-text" },
+              h("b", { text: "Sign-in needed" }),
+              h("small", { text: "Enter the username and password of this server. They are kept only until this tab closes." }),
             ),
             button({
-              icon: "key",
-              iconSize: 15,
-              label: "Enter password",
+              size: "small",
+              label: "Sign in",
               onClick: async () => {
                 const result = await promptCredentials(host);
                 if (result) controller.provideCredentials(hostId, result.username, result.password);
@@ -497,20 +501,13 @@ function createDashboard(app, controller, hostId) {
 
   function healthSummary(s) {
     const issues = healthIssues(s);
-    const level = issues.length ? issues[0][0] : "good";
-    const title = { good: "Everything looks healthy", warn: "Worth keeping an eye on", bad: "Needs attention" }[level];
+    if (issues.length === 0) return null;
+    const bad = issues[0][0] === "bad";
     return h(
       "div",
-      { class: "mx-health", style: { "--c": LEVEL_COLOR[level] } },
-      icon(level === "good" ? "check-circle-outline" : "warning-amber-rounded", 18),
-      h(
-        "div",
-        { class: "mx-health-text" },
-        h("div", { class: "mx-health-title", text: title }),
-        issues.length === 0
-          ? h("div", { class: "mx-cell", text: "Processor, memory, disks and temperature are all within normal ranges." })
-          : issues.map(([l, text]) => h("div", { class: "mx-issue" }, h("span", { class: "mx-issue-dot", style: { "--c": LEVEL_COLOR[l] } }), h("span", { class: "mx-cell", text }))),
-      ),
+      { class: ["banner", bad ? "is-bad" : "is-warn"] },
+      icon("warning-amber-rounded", 18),
+      h("div", { class: "card-text" }, h("b", { text: bad ? "Needs attention" : "Worth keeping an eye on" }), issues.map(([, text]) => h("small", { text }))),
     );
   }
 
@@ -525,7 +522,7 @@ function createDashboard(app, controller, hostId) {
         title: "Processor",
         help: "How much of the processor (CPU) is in use right now. Short spikes are normal; staying above 80% slows things down.",
         value: cpu == null ? "--" : cpu.toFixed(cpu < 10 ? 1 : 0),
-        unit: "% in use",
+        unit: "%",
         caption: cpu == null ? "Measuring…" : cores == null ? "Across all cores" : `Across ${cores} ${cores === 1 ? "core" : "cores"}`,
         level: cpu == null ? null : pctLevel(cpu),
         pct: cpu ?? 0,
@@ -543,7 +540,7 @@ function createDashboard(app, controller, hostId) {
         title: "Memory",
         help: "Working memory (RAM) used by running programs. When it fills up, the server slows down or starts closing programs.",
         value: pct == null ? "--" : pct.toFixed(0),
-        unit: "% used",
+        unit: "%",
         caption: s?.memUsedMb == null || s?.memTotalMb == null ? "Waiting for data…" : `${memF(s.memUsedMb)} of ${memF(s.memTotalMb)}`,
         level: pct == null ? null : pctLevel(pct),
         pct: pct ?? 0,
@@ -560,7 +557,7 @@ function createDashboard(app, controller, hostId) {
         title: "Storage",
         help: "Space used on the main disk. Every disk is listed under Storage below.",
         value: d ? d.pct.toFixed(0) : "--",
-        unit: "% used",
+        unit: "%",
         caption: d ? `${memF(Math.max(0, d.totalMb - d.usedMb))} free of ${memF(d.totalMb)}` : "Waiting for data…",
         level: d ? pctLevel(d.pct) : null,
         pct: d?.pct ?? 0,
@@ -576,9 +573,9 @@ function createDashboard(app, controller, hostId) {
         icon: "swap-vert",
         title: "Network",
         help: "Data the server is downloading and uploading per second, across all network cards.",
-        value: s ? `↓ ${bytesF(s.netRxRate)}/s` : "--",
-        unit: "",
-        caption: s ? `↑ ${bytesF(s.netTxRate)}/s upload` : "Waiting for data…",
+        value: s ? bytesF(s.netRxRate + s.netTxRate).split(" ")[0] : "--",
+        unit: s ? bytesF(s.netRxRate + s.netTxRate).split(" ")[1] + "/s" : "",
+        caption: s ? `${bytesF(s.netRxRate)}/s down, ${bytesF(s.netTxRate)}/s up` : "Waiting for data…",
       }),
     ];
   });
@@ -586,7 +583,7 @@ function createDashboard(app, controller, hostId) {
   const about = part("mx-part", () => {
     const s = stateOf().last;
     const sys = s?.sysInfo;
-    if (!s || !sys) return [sampleKey(), h("div", { class: "mx-card mx-pad16" }, h("span", { class: "mx-label", text: "Waiting for the first reading…" }))];
+    if (!s || !sys) return [sampleKey(), h("div", { class: "mx-card" }, h("span", { class: "mx-label", text: "Waiting for the first reading…" }))];
     const cores = coresOf(s);
     const storageTotal = s.disks.reduce((sum, d) => sum + d.totalMb, 0);
     const items = [
@@ -604,7 +601,7 @@ function createDashboard(app, controller, hostId) {
       sampleKey(),
       h(
         "div",
-        { class: "mx-card mx-about" },
+        { class: "mx-card" },
         h(
           "div",
           { class: "mx-about-grid" },
@@ -641,7 +638,7 @@ function createDashboard(app, controller, hostId) {
         icon: "speed",
         title: "Workload",
         help: 'How many tasks want the processor compared to how many it can run at once (Linux "load average"). Above 100% means tasks are queuing up and the server feels slow.',
-        trailing: word && badge(word[1], LEVEL_COLOR[word[0]]),
+        trailing: word && badge(word[1], word[0]),
         children:
           ratio == null
             ? h("span", { class: "mx-label", text: "Waiting for data…" })
@@ -650,15 +647,15 @@ function createDashboard(app, controller, hostId) {
                 sp(4),
                 h("div", {
                   class: "mx-label",
-                  text: ratio <= 1 ? "The server could take on more work." : `More work than ${cores == null ? "it" : `its ${cores} cores`} can handle — some tasks are waiting.`,
+                  text: ratio <= 1 ? "The server could take on more work." : `More work than ${cores == null ? "it" : `its ${cores} cores`} can handle, so some tasks are waiting.`,
                 }),
                 sp(10),
-                progress(ratio * 100, LEVEL_COLOR[word[0]]),
+                progress(ratio * 100, BAR_COLOR[word[0]]),
                 sp(14),
                 h("div", { class: "mx-trend" }, trend("Last minute", s.load1), trend("Last 5 minutes", s.load5), trend("Last 15 minutes", s.load15)),
                 h("div", {
                   class: "mx-foot",
-                  text: `Load average: ${[s.load1, s.load5, s.load15].map((v) => (v == null ? "--" : v.toFixed(2))).join(" · ")}${cores == null ? "" : ` on ${cores} ${cores === 1 ? "core" : "cores"}`}`,
+                  text: `Load average: ${[s.load1, s.load5, s.load15].map((v) => (v == null ? "--" : v.toFixed(2))).join(", ")}${cores == null ? "" : ` on ${cores} ${cores === 1 ? "core" : "cores"}`}`,
                 }),
               ],
       }),
@@ -676,13 +673,13 @@ function createDashboard(app, controller, hostId) {
         icon: "thermostat",
         title: "Temperature",
         help: "Readings from the hardware sensors. Most servers are fine below 75°C.",
-        trailing: word && badge(word[1], LEVEL_COLOR[word[0]]),
+        trailing: word && badge(word[1], word[0]),
         children: !s
           ? h("span", { class: "mx-label", text: "Waiting for data…" })
           : !hottest
             ? h("div", { class: "mx-cell", text: "This server doesn't report any temperature sensors. That's normal for virtual and cloud servers." })
             : [
-                bigValue(`${hottest.celsius.toFixed(0)}°C`, `hottest · ${sensorName(hottest)}`),
+                bigValue(`${hottest.celsius.toFixed(0)}°C`, sensorName(hottest)),
                 sp(12),
                 list.slice(1, 6).map((t) => {
                   const [level] = tempWord(t.celsius);
@@ -690,7 +687,7 @@ function createDashboard(app, controller, hostId) {
                     "div",
                     { class: "mx-temp-row" },
                     h("span", { class: "mx-cell mx-ellipsis", text: sensorName(t) }),
-                    h("span", { class: "mx-temp-value", style: { color: level === "good" ? "var(--text-secondary)" : LEVEL_COLOR[level] }, text: `${t.celsius.toFixed(0)}°C` }),
+                    h("span", { class: "mx-temp-value", style: { color: level === "good" ? "var(--text-secondary)" : LEVEL_INK[level] }, text: `${t.celsius.toFixed(0)}°C` }),
                   );
                 }),
               ],
@@ -701,12 +698,12 @@ function createDashboard(app, controller, hostId) {
   const disks = part("mx-part", () => {
     const s = stateOf().last;
     const list = [...(s?.disks ?? [])].sort((a, b) => ((a.mount === "/") !== (b.mount === "/") ? (a.mount === "/" ? -1 : 1) : b.totalMb - a.totalMb));
-    if (list.length === 0) return [sampleKey(), h("div", { class: "mx-card mx-pad16" }, h("span", { class: "mx-label", text: s ? "No disks found" : "Waiting for data…" }))];
+    if (list.length === 0) return [sampleKey(), h("div", { class: "mx-card" }, h("span", { class: "mx-label", text: s ? "No disks found" : "Waiting for data…" }))];
     return [
       sampleKey(),
       h(
         "div",
-        { class: "mx-card mx-pad16" },
+        { class: "mx-card" },
         list.slice(0, 8).map((disk, i) => {
           const level = pctLevel(disk.pct);
           const name = diskName(disk);
@@ -723,15 +720,15 @@ function createDashboard(app, controller, hostId) {
                   "div",
                   { class: "mx-disk-names" },
                   h("span", { class: "mx-disk-name", text: name }),
-                  h("span", { class: "mx-label mx-disk-device", text: disk.mount === name ? disk.device : `${disk.mount} · ${disk.device}` }),
+                  h("span", { class: "mx-label mx-disk-device", text: disk.mount === name ? disk.device : `${disk.mount} on ${disk.device}` }),
                 ),
-                level !== "good" && badge(level === "bad" ? "Almost full" : "Filling up", LEVEL_COLOR[level]),
+                level !== "good" && badge(level === "bad" ? "Almost full" : "Filling up", level),
                 h("span", { class: "mx-disk-pct", text: `${disk.pct.toFixed(0)}% used` }),
               ),
               sp(8),
               progress(disk.pct),
               sp(6),
-              h("div", { class: "mx-label", text: `${memF(disk.usedMb)} used · ${memF(Math.max(0, disk.totalMb - disk.usedMb))} free · ${memF(disk.totalMb)} total` }),
+              h("div", { class: "mx-label", text: `${memF(disk.usedMb)} used, ${memF(Math.max(0, disk.totalMb - disk.usedMb))} free of ${memF(disk.totalMb)}` }),
             ),
           ];
         }),
@@ -767,8 +764,8 @@ function createDashboard(app, controller, hostId) {
                   h(
                     "div",
                     { class: "mx-proc" },
-                    h("span", { class: "mx-col-name mx-proc-name", text: p.name }),
-                    h("span", { class: "mx-col-cpu", style: { color: (p.cpu ?? 0) > 50 ? "var(--warning)" : "var(--text-secondary)" }, text: p.cpu == null ? "--" : `${p.cpu.toFixed(1)}%` }),
+                    h("span", { class: "mx-col-name", text: p.name }),
+                    h("span", { class: "mx-col-cpu", style: { color: (p.cpu ?? 0) > 50 ? "var(--warning-ink)" : "var(--text-secondary)" }, text: p.cpu == null ? "--" : `${p.cpu.toFixed(1)}%` }),
                     hasMem && h("span", { class: "mx-col-mem mx-cell", text: p.mem == null ? "--" : `${p.mem.toFixed(1)}%` }),
                     hasElapsed && h("span", { class: "mx-col-elapsed mx-label", text: friendlyElapsed(p.elapsed) }),
                   ),
@@ -780,13 +777,13 @@ function createDashboard(app, controller, hostId) {
 
   const portRow = (p) => {
     const service = portService(p);
-    const details = [p.proto.toUpperCase(), p.process && service !== p.process && p.process].filter(Boolean).join(" · ");
+    const details = [p.proto.toUpperCase(), p.process && service !== p.process && p.process].filter(Boolean).join(", ");
     return h(
       "div",
       { class: "mx-port" },
       h("span", { class: "mx-port-number", text: String(p.port) }),
       h("span", { class: "mx-port-text" }, h("span", { class: "mx-port-service", text: service }), h("span", { class: "mx-label", text: "  " + details })),
-      portIsPublic(p) ? badge("Reachable", "var(--info)") : badge("This server only", "var(--text-faint)"),
+      portIsPublic(p) ? badge("Reachable", "info") : badge("This server only"),
     );
   };
 
@@ -794,19 +791,19 @@ function createDashboard(app, controller, hostId) {
     const reachable = ports.filter(portIsPublic).length;
     openDialog({
       title: "Open ports",
-      className: "mx-ports-dialog",
+      width: "600px",
       content: () => {
         const list = h("div", { class: "mx-ports-list" });
         const render = (query) => {
           const q = query.trim().toLowerCase();
           const shown = ports.filter((p) => !q || `${p.port} ${portService(p)} ${p.process} ${p.proto}`.toLowerCase().includes(q));
-          list.replaceChildren(...(shown.length ? shown.map(portRow) : [h("div", { class: "mx-ports-empty mx-label", text: "No matching ports" })]));
+          list.replaceChildren(...(shown.length ? shown.map(portRow) : [h("div", { class: "mx-ports-empty mx-label", text: "Nothing matches your search" })]));
         };
         render("");
         return h(
           "div",
           { class: "mx-ports-body" },
-          h("div", { class: "mx-label", text: `${ports.length} open · ${reachable} reachable from other computers` }),
+          h("div", { class: "mx-label", text: `${ports.length} open, ${reachable} reachable from other computers` }),
           sp(10),
           searchInput("Search by port, service or program", render, true),
           sp(12),
@@ -837,7 +834,7 @@ function createDashboard(app, controller, hostId) {
                   h(
                     "div",
                     { class: "mx-push" },
-                    button({ variant: "text", icon: "list", iconSize: 15, label: `Show all ${list.length} ports`, className: "mx-link-btn", onClick: () => openPortsDialog(list) }),
+                    button({ variant: "outlined", size: "small", label: `Show all ${list.length} ports`, onClick: () => openPortsDialog(list) }),
                   ),
               ],
       }),
@@ -846,11 +843,11 @@ function createDashboard(app, controller, hostId) {
 
   const logins = part("mx-part", () => {
     const s = stateOf().last;
-    if (!s) return [sampleKey(), h("div", { class: "mx-card mx-pad16" }, h("span", { class: "mx-label", text: "Waiting for data…" }))];
+    if (!s) return [sampleKey(), h("div", { class: "mx-card" }, h("span", { class: "mx-label", text: "Waiting for data…" }))];
     const active = s.logins.filter((l) => l.active);
     const recent = s.logins.filter((l) => !l.active).slice(0, 10);
     const avatar = (l) => h("span", { class: ["mx-avatar", l.active && "is-active"] }, icon("person-outline", 14));
-    const status = (l, info) => (l.active ? badge("Active now", "var(--success)") : h("span", { class: "mx-cell mx-ellipsis", text: info.status }));
+    const status = (l, info) => (l.active ? badge("Active now", "good") : h("span", { class: "mx-cell mx-ellipsis", text: info.status }));
     const wideRow = (l) => {
       const info = describeLogin(l);
       return h(
@@ -859,13 +856,13 @@ function createDashboard(app, controller, hostId) {
         h("span", { class: "mx-login-avatar-col" }, avatar(l)),
         h("span", { class: "mx-login-user mx-login-user-col", text: l.user }),
         h("span", { class: "mx-cell mx-login-flex", text: info.from }),
-        h("span", { class: "mx-cell mx-login-flex", text: info.at || "—" }),
+        h("span", { class: "mx-cell mx-login-flex", text: info.at }),
         h("span", { class: "mx-login-status-col" }, status(l, info)),
       );
     };
     const narrowRow = (l) => {
       const info = describeLogin(l);
-      const second = [info.at, !l.active && info.status].filter(Boolean).join(" · ");
+      const second = [info.at, !l.active && info.status].filter(Boolean).join(", ");
       return h(
         "div",
         { class: "mx-login-narrow mx-login-compact" },
@@ -897,41 +894,35 @@ function createDashboard(app, controller, hostId) {
       sampleKey(),
       h(
         "div",
-        { class: "mx-card mx-logins" },
+        { class: "mx-card" },
         h("div", {}, group("Signed in now", active, "Nobody is signed in right now."), sp(18), group("Recent sign-ins", recent, "No recent sign-ins recorded.")),
       ),
     ];
   });
 
   function historySection() {
-    const ranges = [
-      [1, "Last hour"],
-      [24, "Last day"],
-      [168, "Last week"],
-    ];
     let rangeHours = 24;
     let rows = null;
     let error = null;
 
-    const el = h("div", { class: "mx-card mx-history" });
-    const chips = h("div", { class: "mx-range-chips" });
+    const ranges = segmented({
+      value: 24,
+      options: [
+        { value: 1, label: "1 h" },
+        { value: 24, label: "24 h" },
+        { value: 168, label: "7 d" },
+      ],
+      onChange: (hours) => {
+        rangeHours = hours;
+        render();
+      },
+    });
     const body = h("div", { class: "mx-history-body" });
-    el.append(h("div", { class: "mx-history-head" }, chips, h("span", { class: "mx-label", text: "Updates automatically" })), body);
+    const title = heading("History");
+    title.append(h("span", { class: "heading-end" }, ranges.el));
+    const el = h("div", { class: "mx-history" }, title, body);
 
     const render = () => {
-      chips.replaceChildren(
-        ...ranges.map(([hours, label]) =>
-          h("button", {
-            type: "button",
-            class: ["mx-range-chip", hours === rangeHours && "is-selected"],
-            text: label,
-            onClick: () => {
-              rangeHours = hours;
-              render();
-            },
-          }),
-        ),
-      );
       if (error) {
         body.replaceChildren(h("div", { class: "mx-error-text", text: error }));
         return;
@@ -943,44 +934,46 @@ function createDashboard(app, controller, hostId) {
       const since = Date.now() - rangeHours * 3600 * 1000;
       const inRange = rows.filter((r) => r.ts > since);
       if (inRange.length === 0) {
-        body.replaceChildren(h("div", { class: "mx-history-empty mx-label", text: "No readings in this time range yet.\nTracked servers record data automatically." }));
+        body.replaceChildren(h("div", { class: "mx-history-empty mx-label", text: "No readings in this time yet. They are collected while this page is open." }));
         return;
       }
       const pctF = (v) => `${v.toFixed(0)}%`;
       const rateF = (v) => `${bytesF(v)}/s`;
       const seriesOf = (field) => inRange.filter((r) => r[field] != null).map((r) => [r.ts, r[field]]);
       const charts = [
-        ["Processor usage", seriesOf("cpuPct"), "var(--success)", pctF],
-        ["Memory usage", seriesOf("memPct"), "var(--accent)", pctF],
-        ["System disk usage", seriesOf("diskPct"), "var(--warning)", pctF],
-        ["Workload (load average)", seriesOf("load1"), "var(--warning)", (v) => v.toFixed(2)],
-        ["Download speed", seriesOf("netRx"), "var(--info)", rateF],
-        ["Upload speed", seriesOf("netTx"), "var(--accent)", rateF],
+        ["Processor", seriesOf("cpuPct"), pctF],
+        ["Memory", seriesOf("memPct"), pctF],
+        ["Download", seriesOf("netRx"), rateF],
+        ["Upload", seriesOf("netTx"), rateF],
+        ["Main disk", seriesOf("diskPct"), pctF],
+        ["Load average", seriesOf("load1"), (v) => v.toFixed(2)],
       ];
       const temp = seriesOf("temp");
-      if (temp.length >= 2) charts.push(["Temperature", temp, "var(--danger)", (v) => `${v.toFixed(0)}°C`]);
+      if (temp.length >= 2) charts.push(["Temperature", temp, (v) => `${v.toFixed(0)}°C`]);
       body.replaceChildren(
         h(
           "div",
           { class: "mx-charts" },
-          charts.map(([title, series, color, format]) => {
+          charts.map(([title, series, format]) => {
             let sum = 0;
             let peak = -Infinity;
             for (const [, v] of series) {
               sum += v;
               peak = Math.max(peak, v);
             }
+            const summary = series.length > 0 ? `${format(sum / series.length)} on average, ${format(peak)} at most` : "";
+            const reading = h("span", { class: "mx-label", text: summary });
             return h(
               "div",
-              { class: "mx-history-chart" },
+              { class: "mx-card mx-history-chart" },
               h(
                 "div",
                 { class: "mx-chart-head" },
                 h("span", { class: "mx-chart-title", text: title }),
-                series.length > 0 && h("span", { class: "mx-label", text: `average ${format(sum / series.length)} · peak ${format(peak)}` }),
+                reading,
               ),
               sp(6),
-              lineChart(series, color),
+              lineChart(series, "var(--chart)", (point) => (reading.textContent = point ? `${format(point[1])} at ${when(point[0])}` : summary)),
             );
           }),
         ),
@@ -1021,19 +1014,19 @@ function createDashboard(app, controller, hostId) {
     const trailing = h("div", { class: "mx-metric-trailing" });
     const body = h("div", { class: "mx-metric-body" });
     const listRegion = h("div");
-    const filter = searchInput("Filter services", (value) => {
+    const filter = searchInput("Search services", (value) => {
       query = value;
       page = 0;
       update();
     });
-    const el = h("div", { class: "mx-card mx-metric" }, metricHead("settings", "System services", null, trailing), body);
+    const el = h("div", { class: "mx-card mx-metric" }, metricHead("settings", "Services", "Programs that run in the background, managed by systemd.", trailing), body);
 
     function pager(total) {
       const pageCount = Math.max(1, Math.ceil(total / pageSize));
       const from = total === 0 ? 0 : page * pageSize + 1;
       const to = Math.min(total, (page + 1) * pageSize);
       const nav = (iconName, tooltip, target) =>
-        iconButton({ icon: iconName, size: 18, tooltip, className: "mx-pager-btn", disabled: target == null, onClick: () => ((page = target), update()) });
+        iconButton({ icon: iconName, size: 18, tooltip, disabled: target == null, onClick: () => ((page = target), update()) });
       const select = h(
         "select",
         { class: "mx-select" },
@@ -1049,14 +1042,14 @@ function createDashboard(app, controller, hostId) {
       return h(
         "div",
         { class: "mx-pager" },
-        h("div", { class: "mx-pager-group" }, h("span", { class: "mx-label", text: "Rows per page" }), select),
+        h("div", { class: "mx-pager-group" }, h("span", { class: "mx-label", text: "Show" }), select),
         h(
           "div",
           { class: "mx-pager-group is-tight" },
-          h("span", { class: "mx-pager-range", text: `${from}–${to} of ${total}` }),
+          h("span", { class: "mx-pager-range", text: `${from} to ${to} of ${total}` }),
           nav("first-page", "First page", page > 0 ? 0 : null),
           nav("chevron-left", "Previous page", page > 0 ? page - 1 : null),
-          h("span", { class: "mx-label mx-pager-page", text: `Page ${page + 1} of ${pageCount}` }),
+          h("span", { class: "mx-label", text: `Page ${page + 1} of ${pageCount}` }),
           nav("chevron-right", "Next page", page < pageCount - 1 ? page + 1 : null),
           nav("last-page", "Last page", page < pageCount - 1 ? pageCount - 1 : null),
         ),
@@ -1066,7 +1059,6 @@ function createDashboard(app, controller, hostId) {
     function serviceRow(unit, busy) {
       const failed = unit.active === "failed";
       const running = unit.active === "active";
-      const color = failed ? "var(--danger)" : running ? "var(--success)" : "var(--text-faint)";
       const actions = running
         ? [["Restart", "restart"], ["Stop", "stop"]]
         : [["Start", "start"], ["Enable", "enable"]];
@@ -1074,25 +1066,25 @@ function createDashboard(app, controller, hostId) {
       return h(
         "div",
         { class: "mx-service" },
-        h("span", { class: "mx-service-dot", style: { background: color } }),
         h(
           "div",
           { class: "mx-service-text" },
           h("div", { class: "mx-service-name", text: unit.description || unit.unit }),
           unit.description && h("div", { class: "mx-service-unit", text: unit.unit }),
         ),
-        h("span", { class: "mx-service-state", style: { color }, text: words[unit.active] ?? unit.active }),
+        badge(words[unit.active] ?? unit.active, failed ? "bad" : running ? "good" : null),
         h(
           "div",
           { class: "mx-service-actions" },
           actions.map(([label, action]) =>
-            h("button", {
-              type: "button",
-              class: "mx-chip-btn",
-              text: label,
+            button({
+              variant: "outlined",
+              size: "small",
+              label,
               disabled: busy,
-              "data-tip": `systemctl ${action}`,
+              tooltip: `systemctl ${action}`,
               onClick: async () => {
+                if (action === "stop" && !(await confirmDialog({ title: `Stop ${unit.unit}?`, message: "Anything that uses it stops working until you start it again.", confirmLabel: "Stop" }))) return;
                 const error = await controller.serviceAction(hostId, unit.unit, action);
                 if (error) snackbar(error);
               },
@@ -1143,7 +1135,7 @@ function createDashboard(app, controller, hostId) {
       if (nextListKey === listKey) return;
       listKey = nextListKey;
       if (units.length === 0) {
-        listRegion.replaceChildren(h("div", { class: "mx-cell mx-no-match", text: `No services match "${query}".` }));
+        listRegion.replaceChildren(h("div", { class: "mx-cell", text: "Nothing matches your search" }));
         return;
       }
       const visible = units.slice(page * pageSize, (page + 1) * pageSize);
@@ -1158,23 +1150,23 @@ function createDashboard(app, controller, hostId) {
     const presets = [
       ["Every minute", "* * * * *"],
       ["Every hour", "0 * * * *"],
-      ["Daily at midnight", "0 0 * * *"],
-      ["Weekly (Sunday 00:00)", "0 0 * * 0"],
-      ["Monthly (1st 00:00)", "0 0 1 * *"],
+      ["Every midnight", "0 0 * * *"],
+      ["Every Sunday", "0 0 * * 0"],
+      ["Every month", "0 0 1 * *"],
     ];
     let schedule = "";
     let custom = false;
     let addButton = null;
     let commandField = null;
     return openDialog({
-      title: "Add cron job",
-      className: "mx-cron-dialog",
+      title: "New task",
+      width: "500px",
       content: () => {
-        const chipRow = h("div", { class: "mx-choices" });
-        const expression = textField({ label: "Cron expression", hint: "* * * * *", mono: true, onInput: (v) => ((schedule = v.trim()), sync()) });
-        const expressionWrap = h("div", {}, sp(10), expression.el);
-        const command = textField({ hint: "e.g. /usr/local/bin/backup.sh > /var/log/backup.log 2>&1", multiline: true, rows: 3, mono: true, onInput: () => sync() });
-        const preview = h("div", { class: "mx-label" });
+        const chipRow = h("div", { class: "chips" });
+        const expression = textField({ label: "Schedule", helper: "Minute, hour, day, month, weekday", hint: "30 4 * * 1", mono: true, onInput: (v) => ((schedule = v.trim()), sync()) });
+        const expressionWrap = h("div", {}, sp(12), expression.el);
+        const command = textField({ label: "Command", hint: "/usr/local/bin/backup.sh", multiline: true, rows: 3, mono: true, onInput: () => sync() });
+        const preview = h("p", { class: "note" });
         const sync = () => {
           chipRow.replaceChildren(
             ...presets.map(([label, expr]) => choice(label, !custom && expr === schedule, () => ((custom = false), (schedule = expr), sync()))),
@@ -1182,19 +1174,19 @@ function createDashboard(app, controller, hostId) {
           );
           expressionWrap.hidden = !custom;
           preview.textContent =
-            custom && !schedule ? "Preset or expression required." : `Preview: ${schedule || "<schedule>"} ${command.value || "<command>"}`;
+            schedule ? `${describeSchedule(schedule)}${describeSchedule(schedule) === schedule ? "" : ` (${schedule})`}` : "Choose how often it runs";
           if (addButton) addButton.disabled = !command.value.trim() || !schedule.trim();
         };
         const choice = (label, selected, onSelect) =>
-          h("button", { type: "button", class: ["mx-choice", selected && "is-selected"], onClick: onSelect }, selected && icon("check", 14), h("span", { text: label }));
+          h("button", { type: "button", class: "chip", "aria-pressed": String(selected), text: label, onClick: onSelect });
         sync();
         commandField = command;
-        return h("div", { class: "stack" }, chipRow, expressionWrap, sp(10), h("div", { class: "mx-label", text: "Command" }), sp(4), command.el, sp(8), preview);
+        return h("div", { class: "stack" }, h("span", { class: "tf-label", text: "How often" }), chipRow, preview, expressionWrap, sp(12), command.el);
       },
       actions: [
         { label: "Cancel", value: null },
         {
-          label: "Add",
+          label: "Add task",
           variant: "filled",
           disabled: true,
           ref: (node) => (addButton = node),
@@ -1217,7 +1209,7 @@ function createDashboard(app, controller, hostId) {
 
     const write = async (body) => {
       const error = await controller.writeCron(hostId, body);
-      if (error) snackbar(`Failed to write crontab: ${error}`);
+      if (error) snackbar(`Could not save the tasks: ${error}`);
     };
 
     let children;
@@ -1234,10 +1226,10 @@ function createDashboard(app, controller, hostId) {
           { class: "mx-cron-actions" },
           button({
             variant: "outlined",
+            size: "small",
             icon: "add",
-            iconSize: 13,
-            label: "Add task",
-            className: "mx-add-task",
+            iconSize: 15,
+            label: "New task",
             onClick: async () => {
               const result = await openCronDialog();
               if (!result) return;
@@ -1268,7 +1260,7 @@ function createDashboard(app, controller, hostId) {
                           "div",
                           {},
                           h("span", { class: "mx-cron-when", text: describeSchedule(job[0]) }),
-                          describeSchedule(job[0]) !== job[0] && h("span", { class: "mx-mono mx-cron-expr", text: "   " + job[0] }),
+                          describeSchedule(job[0]) !== job[0] && h("span", { class: "mx-mono mx-cron-expr", text: job[0] }),
                         ),
                         sp(2),
                         h("div", { class: "mx-mono mx-selectable", text: job[1] }),
@@ -1277,11 +1269,13 @@ function createDashboard(app, controller, hostId) {
                 !comment &&
                   iconButton({
                     icon: "delete-outline",
-                    size: 14,
-                    tooltip: "Delete job",
-                    className: "mx-cron-delete",
+                    size: 17,
+                    tooltip: "Delete task",
                     disabled: st.loading,
-                    onClick: () => write(lines.filter((_, index) => index !== i).filter((l) => l.trim()).join("\n")),
+                    onClick: async () => {
+                      const ok = await confirmDialog({ title: "Delete task?", message: job ? `"${job[1]}" will no longer run.` : raw });
+                      if (ok) write(lines.filter((_, index) => index !== i).join("\n"));
+                    },
                   }),
               );
             }),
@@ -1291,37 +1285,50 @@ function createDashboard(app, controller, hostId) {
       key,
       metricCard({
         icon: "schedule",
-        title: "Crontab",
+        title: "Scheduled tasks",
+        help: "Commands this user runs on a schedule (crontab).",
         trailing: iconAction({ key: "cron:" + hostId, icon: "refresh", tooltip: "Refresh scheduled tasks", busy: st.loading, onClick: () => controller.loadCron(hostId), refresh }),
         children,
       }),
     ];
   });
 
-  const el = h(
-    "div",
-    { class: "mx-dash" },
-    header,
-    sectionHeader("At a glance", "Live readings, refreshed automatically."),
-    cardRow(210, [cpuTile, memoryTile, storageTile, networkTile]),
-    sectionHeader("About this server", "The hardware and software this server runs on."),
-    about,
-    sectionHeader("Workload & temperature", "How hard the server is working and how warm it runs."),
-    cardRow(380, [workload, temps]),
-    sectionHeader("Storage", "Space used and free on each disk."),
-    disks,
-    sectionHeader("What's running", "Programs using the most processor time, and the ports other computers can connect to."),
-    cardRow(380, [procs, ports]),
-    sectionHeader("Sign-ins", "Who is signed in to this server now, and recently."),
-    logins,
-    sectionHeader("History", "Readings saved in this browser while the server is tracked."),
-    historySection(),
-    sectionHeader("Services", "Background programs managed by systemd. You can start, stop or restart them here."),
-    servicesCard(),
-    sectionHeader("Scheduled tasks", "Commands that run automatically on a schedule (this user's crontab)."),
-    cron,
-    sp(16),
-  );
+  const tabs = {
+    overview: [
+      cardRow(210, [cpuTile, memoryTile, storageTile, networkTile]),
+      historySection(),
+      sectionHeader("Workload and temperature", "How hard the server is working and how warm it runs"),
+      cardRow(380, [workload, temps]),
+      sectionHeader("Disks", "Space used and free on each disk"),
+      disks,
+      sectionHeader("Programs", "What uses the processor most right now"),
+      procs,
+    ],
+    services: [servicesCard()],
+    tasks: [cron],
+    ports: [ports],
+    logins: [logins],
+    about: [about],
+  };
+  const pages = Object.fromEntries(Object.entries(tabs).map(([name, nodes]) => [name, h("div", { class: "mx-tab", hidden: name !== openTab }, nodes)]));
+  const tabChips = filterChips({
+    value: openTab,
+    options: [
+      { value: "overview", label: "Overview" },
+      { value: "services", label: "Services" },
+      { value: "tasks", label: "Tasks" },
+      { value: "ports", label: "Ports" },
+      { value: "logins", label: "Sign-ins" },
+      { value: "about", label: "This server" },
+    ],
+    onChange: (name) => {
+      openTab = name;
+      for (const [key, node] of Object.entries(pages)) node.hidden = key !== name;
+    },
+  });
+  tabChips.el.setAttribute("aria-label", "What to show");
+
+  const el = h("div", { class: "mx-dash" }, header, h("div", { class: "mx-tabs" }, tabChips.el), Object.values(pages));
   refresh();
 
   return {
@@ -1336,32 +1343,17 @@ function createDashboard(app, controller, hostId) {
 
 export function createMetricsScreen(app) {
   const controller = metricsController(app);
-  const el = h("section", { class: "screen metrics-screen" });
-  const railList = h("div", { class: "metrics-rail-list" });
-  const chips = h("div", { class: "metrics-chips" });
-  const main = h("div", { class: "metrics-main" }, chips);
+  const servers = h("div", { class: "servers" });
+  const main = h("div", { class: "metrics-main" });
+  const view = createPage({
+    title: "Metrics",
+    sub: "Live readings, refreshed every few seconds",
+    actions: button({ icon: "add", iconSize: 18, label: "Add server", onClick: openTrackDialog }),
+    className: "metrics-screen",
+  });
+  view.list.append(servers, main);
   let dashboard = null;
-  let railKey = null;
-  let chipsKey = null;
-
-  el.append(
-    h(
-      "div",
-      { class: "metrics" },
-      h(
-        "div",
-        { class: "metrics-rail" },
-        h(
-          "div",
-          { class: "metrics-rail-head" },
-          h("span", { class: "metrics-rail-title", text: "SERVERS" }),
-          h("button", { type: "button", class: "metrics-add", "data-tip": "Add server", onClick: openTrackDialog }, icon("add", 14)),
-        ),
-        railList,
-      ),
-      main,
-    ),
-  );
+  let serversKey = null;
 
   const tracked = () => {
     const data = store.data();
@@ -1388,132 +1380,64 @@ export function createMetricsScreen(app) {
       });
   }
 
-  function railTile(host) {
+  const menuFor = (host) => [
+    { icon: "terminal", label: "Open terminal", onSelect: () => app.connect(host) },
+    { icon: "refresh", label: "Refresh now", onSelect: () => controller.refresh(host.id) },
+    "divider",
+    { icon: "close", label: "Stop watching", onSelect: () => toggleWatch(host.id) },
+  ];
+
+  function serverCard(host) {
     const s = controller.stateOf(host.id);
     const sample = s.last;
     const selected = host.id === controller.selectedId;
-    const [statusText, statusColor] =
-      s.pollState === "error"
-        ? [s.error ?? "Offline", "var(--danger)"]
-        : s.pollState === "connecting"
-          ? ["Connecting…", "var(--warning)"]
-          : [`${host.username}@${host.address}`, "var(--text-faint)"];
     const meter = (label, value) =>
-      h(
-        "div",
-        { class: "rail-meter" },
-        h("span", { class: "rail-meter-label", text: label }),
-        h("span", { class: "rail-meter-track", style: { background: TRACK } }, h("span", { class: "rail-meter-fill", style: { width: clamp(value ?? 0, 0, 100) + "%", background: LEVEL_COLOR[pctLevel(value ?? 0)] } })),
-        h("span", { class: "rail-meter-value", text: value == null ? "--" : `${value.toFixed(0)}%` }),
-      );
-    const rate = (iconName, color, value, what) =>
-      h("span", { class: "rail-rate", "data-tip": `${what} speed` }, h("span", { class: "rail-rate-icon", style: { color } }, icon(iconName, 11)), h("span", { class: "mx-ellipsis", text: `${bytesF(value)}/s` }));
-    return h(
+      h("span", { class: "meter" }, h("span", { text: label }), progress(value ?? 0), h("span", { class: "meter-value", text: value == null ? "--" : `${value.toFixed(0)}%` }));
+    const status = s.pollState === "error" ? "Offline" : s.pollState === "connecting" ? "Connecting…" : "Waiting…";
+    const card = h(
       "button",
-      { type: "button", class: ["rail-tile", selected && "is-selected"], onClick: () => controller.select(host.id) },
-      h(
-        "span",
-        { class: "rail-tile-row" },
-        h("span", { class: "rail-dot", style: { background: pollDotColor(s) } }),
-        h("span", { class: "rail-name", text: host.name }),
-        h(
-          "span",
-          {
-            class: "rail-remove",
-            role: "button",
-            "data-tip": "Stop tracking",
-            onClick: (event) => {
-              event.stopPropagation();
-              toggleWatch(host.id);
-            },
-          },
-          icon("close", 14),
-        ),
-      ),
-      h("span", { class: "rail-status", style: { color: statusColor }, text: statusText }),
-      sample &&
-        h(
-          "span",
-          { class: ["rail-meters", s.pollState === "error" && "is-stale"] },
-          meter("CPU", sample.cpuPct),
-          meter("RAM", memPctOf(sample)),
-          h("span", { class: "rail-rates" }, rate("arrow-downward", "var(--success)", sample.netRxRate, "Download"), rate("arrow-upward", "var(--info)", sample.netTxRate, "Upload")),
-        ),
+      { type: "button", class: "server-card", "aria-pressed": String(selected), "data-tip": s.error, onClick: () => controller.select(host.id) },
+      h("span", { class: "server-name" }, h("i", { class: "dot", style: { background: pollDotColor(s) } }), h("b", { class: "ellipsis", text: host.name })),
+      sample
+        ? h("span", { class: ["meters", s.pollState === "error" && "is-stale"] }, meter("CPU", sample.cpuPct), meter("RAM", memPctOf(sample)))
+        : h("small", { class: "server-status", text: status }),
     );
+    return onRightClick(card, (at) => openMenu(at, menuFor(host)));
   }
 
   function render() {
-    if (el.hidden) return;
+    if (view.el.hidden) return;
     const hosts = tracked();
     const selectedId = controller.selectedId;
 
-    const nextRailKey = JSON.stringify([selectedId, hosts.map((host) => [host.id, host.name, host.username, host.address, controller.stateOf(host.id)])]);
-    if (nextRailKey !== railKey) {
-      railKey = nextRailKey;
-      railList.replaceChildren(
-        ...(hosts.length
-          ? hosts.map(railTile)
-          : [
-              h(
-                "div",
-                { class: "metrics-rail-empty" },
-                icon("query-stats-outlined", 32),
-                h("div", { class: "metrics-rail-empty-title", text: "No servers tracked" }),
-                h("div", { class: "metrics-rail-empty-text", text: "Add a saved host to start collecting metrics." }),
-              ),
-            ]),
-      );
+    const nextKey = JSON.stringify([selectedId, hosts.map((host) => [host.id, host.name, controller.stateOf(host.id)])]);
+    if (nextKey !== serversKey) {
+      serversKey = nextKey;
+      const left = servers.scrollLeft;
+      servers.hidden = hosts.length === 0;
+      servers.replaceChildren(...hosts.map(serverCard));
+      servers.scrollLeft = left;
     }
 
-    const nextChipsKey = JSON.stringify([selectedId, hosts.map((host) => [host.id, host.name, controller.stateOf(host.id).pollState])]);
-    if (nextChipsKey !== chipsKey) {
-      chipsKey = nextChipsKey;
-      chips.replaceChildren(
-        ...hosts.map((host) =>
-          h(
-            "button",
-            { type: "button", class: ["mx-chip", host.id === selectedId && "is-selected"], onClick: () => controller.select(host.id) },
-            h("span", { class: "mx-chip-dot", style: { background: pollDotColor(controller.stateOf(host.id)) } }),
-            h("span", { text: host.name }),
-            h(
-              "span",
-              {
-                class: "mx-chip-close",
-                role: "button",
-                onClick: (event) => {
-                  event.stopPropagation();
-                  toggleWatch(host.id);
-                },
-              },
-              icon("close", 13),
-            ),
-          ),
-        ),
-        h("button", { type: "button", class: "mx-chip is-add", onClick: openTrackDialog }, icon("add", 14), h("span", { text: "Add" })),
-      );
-    }
-
-    const selectedHost = hosts.find((host) => host.id === selectedId);
-    const wanted = selectedHost ? selectedHost.id : null;
+    const wanted = hosts.find((host) => host.id === selectedId)?.id ?? null;
     if (!dashboard || dashboard.hostId !== wanted) {
       dashboard?.destroy();
-      dashboard = wanted ? createDashboard(app, controller, wanted) : emptyDashboard();
-      main.replaceChildren(chips, dashboard.el);
+      dashboard = wanted ? createDashboard(app, controller, wanted, menuFor) : emptyDashboard(hosts.length > 0);
+      main.replaceChildren(dashboard.el);
     } else {
       dashboard.update();
     }
   }
 
-  function emptyDashboard() {
+  function emptyDashboard(canChoose) {
     return {
       hostId: null,
-      el: h(
-        "div",
-        { class: "mx-empty" },
-        icon("query-stats-outlined", 42),
-        h("div", { class: "mx-empty-title", text: "Track a server to see its metrics" }),
-        h("div", { class: "mx-empty-text", text: "Use the add button to pick from your saved hosts.\nEach host is polled over SSH; history is stored in this browser." }),
-      ),
+      el: emptyState({
+        icon: "query-stats-outlined",
+        title: canChoose ? "Choose a server" : "No servers yet",
+        message: canChoose ? "Click a server above to see its readings." : "Add one of your hosts to see how busy it is, what runs on it and who signed in.",
+        action: canChoose ? null : button({ icon: "add", iconSize: 18, label: "Add server", onClick: openTrackDialog }),
+      }),
       update() {},
       destroy() {},
     };
@@ -1521,87 +1445,59 @@ export function createMetricsScreen(app) {
 
   function openTrackDialog() {
     openDialog({
+      title: "Watch servers",
+      width: "520px",
       className: "track-dialog",
-      content: (close) => {
+      content: () => {
         let query = "";
-        const list = h("div", { class: "track-body" });
-        const footText = h("span");
-
+        const list = h("div", { class: "track-list" });
         const renderList = () => {
-          const data = store.data();
-          const trackedIds = new Set(watchlistOf(data.settings));
+          const { hosts: all, groups, settings } = store.data();
+          const watched = new Set(watchlistOf(settings));
           const q = query.trim().toLowerCase();
-          const hosts = data.hosts.filter((host) => !q || [host.name, host.address, host.username, host.tags].some((v) => (v || "").toLowerCase().includes(q)));
-          const count = data.hosts.filter((host) => trackedIds.has(host.id)).length;
-          footText.textContent = count === 0 ? "No servers tracked yet" : `${count} ${count === 1 ? "server" : "servers"} tracked`;
-
-          if (data.hosts.length === 0) {
-            list.replaceChildren(h("div", { class: "mx-empty" }, icon("dns-outlined", 36), h("div", { class: "metrics-rail-empty-title", text: "No saved hosts yet" })));
-            return;
-          }
+          const hosts = all
+            .filter((host) => (host.protocol || "ssh") === "ssh")
+            .filter((host) => !q || [host.name, host.address, host.username, host.tags].some((v) => (v || "").toLowerCase().includes(q)));
           if (hosts.length === 0) {
-            list.replaceChildren(h("div", { class: "no-matches", text: `No servers match "${query}".` }));
+            list.replaceChildren(noResults(all.length ? "Nothing matches your search" : "Add a host on the Hosts page first."));
             return;
           }
+          const top = list.scrollTop;
           list.replaceChildren(
             ...hosts.map((host) => {
-              const color = colorFromInt(host.color) || "#3ddc97";
-              const toggle = checkbox({ checked: trackedIds.has(host.id), label: host.name });
-              const row = h(
+              const toggle = checkbox({ checked: watched.has(host.id), label: host.name });
+              toggle.input.addEventListener("change", () => toggleWatch(host.id).then(renderList));
+              return h(
                 "label",
                 { class: "track-row" },
-                h("span", { class: "track-row-icon", style: { background: `color-mix(in srgb, ${color} 16%, transparent)`, color } }, icon(osIconName(host.os), 18)),
-                h(
-                  "span",
-                  { class: "track-row-text" },
-                  h("span", { class: "track-row-name", text: host.name }),
-                  h("span", { class: "track-row-sub", text: `${host.username ? host.username + "@" : ""}${host.address}` }),
-                ),
+                tile(osIconName(host.os), colorFromInt(host.color ?? groups.find((group) => group.id === host.groupId)?.color), true),
+                h("span", { class: "card-text" }, h("b", { text: host.name }), h("small", { text: `${host.username ? host.username + "@" : ""}${host.address}` })),
                 toggle.el,
               );
-              toggle.input.addEventListener("change", () => toggleWatch(host.id).then(renderList));
-              return row;
             }),
           );
+          list.scrollTop = top;
         };
-
         const search = textField({
-          hint: "Search hosts, groups, addresses, tags...",
+          hint: "Search hosts",
           prefixIcon: "search",
+          clearable: true,
           onInput: (value) => {
             query = value;
             renderList();
           },
         });
         renderList();
-
-        return h(
-          "div",
-          { class: "stack track-layout" },
-          h(
-            "div",
-            { class: "track-head" },
-            h("span", { class: "track-head-icon" }, icon("query-stats", 19)),
-            h(
-              "span",
-              { class: "stack track-head-text" },
-              h("span", { class: "track-head-title", text: "Add servers to monitor" }),
-              h("span", { class: "track-head-sub", text: "Pick from your saved hosts. Metrics are collected over SSH." }),
-            ),
-            iconButton({ icon: "close", size: 18, tooltip: "Close", onClick: () => close() }),
-          ),
-          h("div", { class: "track-search" }, search.el),
-          list,
-          h("div", { class: "track-foot" }, footText, button({ label: "Done", onClick: () => close() })),
-        );
+        return h("div", { class: "stack" }, h("p", { text: "Connexia signs in over SSH and reads their numbers. Nothing is installed." }), sp(12), search.el, sp(8), list);
       },
+      actions: [{ label: "Done", variant: "filled" }],
     });
   }
 
   controller.onChange(render);
 
   return {
-    el,
+    el: view.el,
     update: render,
     show() {
       controller.start();
