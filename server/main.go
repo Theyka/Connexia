@@ -108,14 +108,12 @@ func main() {
 			httpx.SendError(w, 401, "missing or invalid session token")
 			return
 		}
-		state.St.Mu.RLock()
-		account := state.St.Users[userId]
-		state.St.Mu.RUnlock()
-		if account == nil {
+		account, ok := state.UserInfoOf(userId)
+		if !ok {
 			httpx.SendError(w, 401, "unknown account")
 			return
 		}
-		if account.EmailVerified != nil && !*account.EmailVerified {
+		if !account.EmailVerified {
 			httpx.SendError(w, 403, "email not verified")
 			return
 		}
@@ -125,15 +123,15 @@ func main() {
 		}
 		switch r.URL.Path {
 		case "/api/account":
-			auth.HandleAccount(w, account)
+			auth.HandleAccount(w, account, userId)
 		case "/api/account/delete":
 			auth.HandleDeleteAccount(w, userId)
 		case "/api/enable-2fa":
-			auth.HandleEnable2FA(w, account)
+			auth.HandleEnable2FA(w, userId)
 		case "/api/confirm-2fa":
-			auth.HandleConfirm2FA(w, account, r)
+			auth.HandleConfirm2FA(w, r, userId)
 		case "/api/disable-2fa":
-			auth.HandleDisable2FA(w, account, r)
+			auth.HandleDisable2FA(w, r, userId)
 		case "/api/sync":
 			if r.Method == http.MethodGet {
 				syncapi.HandleGet(w, r, userId)
