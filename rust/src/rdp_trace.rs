@@ -6,8 +6,9 @@
 //! `%TEMP%\connexia-rdp-trace.log` (or the path in
 //! `CONNEXIA_RDP_TRACE_FILE`).
 
+use std::fs::{File, OpenOptions};
 use std::io::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Instant;
 
@@ -29,16 +30,27 @@ fn path() -> &'static PathBuf {
     })
 }
 
+/// Log size after which the file is rotated to `<name>.old`, so the logs cannot
+/// grow without bound.
+const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
+
+fn open_capped(path: &Path) -> Option<File> {
+    if std::fs::metadata(path).is_ok_and(|metadata| metadata.len() > MAX_LOG_BYTES) {
+        // Best effort: another thread may be rotating or writing right now.
+        let mut old = path.as_os_str().to_owned();
+        old.push(".old");
+        let _ = std::fs::rename(path, old);
+    }
+
+    OpenOptions::new().create(true).append(true).open(path).ok()
+}
+
 pub fn line(message: &str) {
     if !enabled() {
         return;
     }
 
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path())
-    {
+    if let Some(mut file) = open_capped(path()) {
         let _ = writeln!(file, "[{:>6}ms] {message}", elapsed_ms());
     }
 }
@@ -47,11 +59,7 @@ pub fn line(message: &str) {
 /// `%TEMP%\connexia-clipboard.log` so clipboard failures can be diagnosed
 /// without enabling full protocol tracing.
 pub fn clipboard(message: &str) {
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(std::env::temp_dir().join("connexia-clipboard.log"))
-    {
+    if let Some(mut file) = open_capped(&std::env::temp_dir().join("connexia-clipboard.log")) {
         let _ = writeln!(file, "[{:>6}ms] {message}", elapsed_ms());
     }
 }
