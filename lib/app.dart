@@ -47,12 +47,6 @@ class _ConnexiaAppState extends ConsumerState<ConnexiaApp>
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
-    final dpr = MediaQuery.devicePixelRatioOf(context);
-    writeDebugLog(
-      'App build: logical=${size.width}x${size.height} '
-      'dpr=$dpr physical=${size.width * dpr}x${size.height * dpr}',
-    );
     return MaterialApp(
       title: 'Connexia',
       debugShowCheckedModeBanner: false,
