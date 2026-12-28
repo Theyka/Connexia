@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../../ui/state/rust_engine.dart';
 import '../host_protocol.dart';
@@ -94,6 +95,23 @@ class RemoteSession extends ChangeNotifier {
   String? _lastTransferFile;
 
   RemoteClient? _client;
+
+  bool _disposed = false;
+
+  /// Protocol callbacks can still arrive after the tab was closed; notifying a
+  /// disposed session would throw.
+  @override
+  void notifyListeners() {
+    if (_disposed) return;
+    super.notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _clipboardTransferClear?.cancel();
+    super.dispose();
+  }
 
   void setRemoteClipboard(String text) {
     if (text == remoteClipboard) return;
@@ -192,6 +210,21 @@ class RemoteSession extends ChangeNotifier {
     _client?.sendKey(event, down);
   }
 
+  /// The local system always keeps this combination for itself.
+  void sendCtrlAltDel() {
+    final keys = [
+      LogicalKeyboardKey.controlLeft,
+      LogicalKeyboardKey.altLeft,
+      LogicalKeyboardKey.delete,
+    ].map(mapKey).toList();
+    for (final key in keys) {
+      sendKey(key, true);
+    }
+    for (final key in keys.reversed) {
+      sendKey(key, false);
+    }
+  }
+
   void sendPointer(int buttons, int x, int y) {
     _client?.sendPointer(buttons, x, y);
   }
@@ -223,12 +256,31 @@ class RemoteSession extends ChangeNotifier {
 
   /// Types [text] into the remote host one character at a time, pacing the
   /// keystrokes so login screens and other sensitive inputs do not drop them.
+  ///
+  /// Texts are typed one after the other, so starting a second one early does
+  /// not mix up their characters.
   Future<void> typeTextPaced(
     String text, {
     Duration delay = const Duration(milliseconds: 30),
-  }) async {
+  }) {
     final client = _client;
-    if (client == null) return;
+    if (client == null) return Future.value();
+    final previous = _typing;
+    return _typing = () async {
+      try {
+        await previous;
+      } catch (_) {}
+      await _typePaced(client, text.replaceAll('\r\n', '\n'), delay);
+    }();
+  }
+
+  Future<void> _typing = Future.value();
+
+  Future<void> _typePaced(
+    RemoteClient client,
+    String text,
+    Duration delay,
+  ) async {
     for (final rune in text.runes) {
       if (_client != client) return;
       _typeRune(client, rune);
@@ -266,6 +318,7 @@ class RemoteSession extends ChangeNotifier {
   }
 
   void close() {
+    _clipboardTransferClear?.cancel();
     closeClient();
     framebuffer.dispose();
   }
@@ -551,11 +604,14 @@ class RdpClientAdapter implements RemoteClient {
         extended: event.extended,
       );
     } else if (event.unicode != null) {
-      RustEngine.sendUnicode(
-        sessionId: _sessionId,
-        codepoint: event.unicode!,
-        pressed: down,
-      );
+      // RDP sends UTF-16, so emoji and the like take two events.
+      for (final unit in String.fromCharCode(event.unicode!).codeUnits) {
+        RustEngine.sendUnicode(
+          sessionId: _sessionId,
+          codepoint: unit,
+          pressed: down,
+        );
+      }
     }
   }
 
@@ -605,6 +661,12 @@ class RdpClientAdapter implements RemoteClient {
   }
 }
 
+/// [RemoteClient] uses 1=left, 2=right, 4=middle; RFB uses 1=left, 2=middle,
+/// 4=right. Remaps so secondary clicks land on the right button.
+@visibleForTesting
+int rfbButtonMask(int buttons) =>
+    (buttons & 1) | (buttons & 2) << 1 | (buttons & 4) >> 1;
+
 /// Drives a VNC session using the pure-Dart RFB client.
 class RfbClientAdapter implements RemoteClient {
   RfbClientAdapter(this._session);
@@ -612,28 +674,36 @@ class RfbClientAdapter implements RemoteClient {
   final RemoteSession _session;
   RfbClient? _client;
 
+  /// Set once the tab was closed or this attempt was replaced by a reconnect.
+  /// Late results must not touch the session (or the newer attempt) then.
+  bool _closed = false;
+
   void start(String host, int port, String password) {
+    void ifOpen(void Function() action) {
+      if (!_closed) action();
+    }
+
     final client = RfbClient(
-      onFramebufferUpdate: (x, y, w, h, pixels) {
+      onFramebufferUpdate: (x, y, w, h, pixels) => ifOpen(() {
         _session.framebuffer.apply(x, y, w, h, pixels);
         _session.framebuffer.flush();
-      },
+      }),
       onDesktopResize: (width, height) =>
-          _session.updateDesktopSize(width, height),
-      onClipboard: (text) => _session.setRemoteClipboard(text),
-      onClosed: () => _session.markDisconnected('Connection closed'),
-      onError: (message) => _session.markError(message),
+          ifOpen(() => _session.updateDesktopSize(width, height)),
+      onClipboard: (text) => ifOpen(() => _session.setRemoteClipboard(text)),
+      onClosed: () =>
+          ifOpen(() => _session.markDisconnected('Connection closed')),
+      onError: (message) => ifOpen(() => _session.markError(message)),
       readRegion: (x, y, w, h) => _session.framebuffer.copyRegion(x, y, w, h),
     );
     _client = client;
     client
         .connect(host, port, password)
-        .then((_) {
-          _session.markConnected();
-        })
-        .catchError((Object error) {
-          _session.markError('$error');
-        });
+        .then(
+          (_) => ifOpen(_session.markConnected),
+          onError: (Object error) =>
+              ifOpen(() => _session.markError('$error')),
+        );
   }
 
   @override
@@ -644,12 +714,7 @@ class RfbClientAdapter implements RemoteClient {
 
   @override
   void sendPointer(int buttons, int x, int y) {
-    // RemoteClient uses 1=left, 2=right, 4=middle; RFB uses 1=left,
-    // 2=middle, 4=right. Remap so secondary clicks land on the right button.
-    var rfb = 0;
-    if (buttons & 1 != 0) rfb |= 1;
-    if (buttons & 2 != 0) rfb |= 4;
-    if (buttons & 4 != 0) rfb |= 2;
+    final rfb = rfbButtonMask(buttons);
     _client?.sendPointer(rfb, x, y);
   }
 
@@ -658,10 +723,11 @@ class RfbClientAdapter implements RemoteClient {
     final client = _client;
     if (client == null) return;
     // RFB exposes scrolling through the classic mouse buttons 4 (up) / 5
-    // (down): press then release while the pointer stays put.
-    final button = delta > 0 ? 4 : 5;
-    client.sendPointer(button, x, y);
-    client.sendPointer(0, x, y);
+    // (down), bits 3 and 4 of the mask: press then release while the pointer
+    // stays put and the real buttons keep their state.
+    final held = rfbButtonMask(buttons);
+    client.sendPointer(held | (delta > 0 ? 1 << 3 : 1 << 4), x, y);
+    client.sendPointer(held, x, y);
   }
 
   @override
@@ -680,6 +746,7 @@ class RfbClientAdapter implements RemoteClient {
 
   @override
   void close() {
+    _closed = true;
     _client?.close();
     _client = null;
   }
