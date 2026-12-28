@@ -127,7 +127,16 @@ class _WindowTitleBarState extends ConsumerState<WindowTitleBar>
       for (final terminal in terminals) 't:${terminal.id}',
       for (final remote in remotes) 'r:${remote.id}',
     };
+    // A reconnected session gets a new id but keeps its place.
+    for (final terminal in terminals) {
+      final index = _tabOrder.indexOf('t:${terminal.replacesId}');
+      if (index >= 0 && !_tabOrder.contains('t:${terminal.id}')) {
+        _tabOrder[index] = 't:${terminal.id}';
+      }
+    }
     _tabOrder.removeWhere((key) => !keys.contains(key));
+    _tabKeys.removeWhere((id, _) => !keys.contains('t:$id'));
+    _remoteTabKeys.removeWhere((id, _) => !keys.contains('r:$id'));
     final missing = keys.where((key) => !_tabOrder.contains(key)).toList()
       ..sort(
         (a, b) => _creationTime(_idOf(a)).compareTo(_creationTime(_idOf(b))),
@@ -154,12 +163,14 @@ class _WindowTitleBarState extends ConsumerState<WindowTitleBar>
 
   @override
   void onWindowMaximize() {
+    if (!mounted) return;
     setState(() => _maximized = true);
     _scheduleWindowSave();
   }
 
   @override
   void onWindowUnmaximize() {
+    if (!mounted) return;
     setState(() => _maximized = false);
     _scheduleWindowSave();
   }
@@ -909,75 +920,9 @@ class SessionTabState extends ConsumerState<SessionTab> {
     final action = await showContextMenuAt<String>(
       context: context,
       globalPosition: position,
-      items: [
-        if (widget.session.status == SessionStatus.error ||
-            widget.session.status == SessionStatus.disconnected)
-          PopupMenuItem(
-            value: 'reconnect',
-            child: Row(
-              children: [
-                Icon(Icons.refresh, size: 15, color: AppColors.accent),
-                const SizedBox(width: 12),
-                const Text('Reconnect'),
-              ],
-            ),
-          ),
-        PopupMenuItem(
-          value: 'duplicate',
-          child: Row(
-            children: [
-              Icon(
-                Icons.content_copy_outlined,
-                size: 15,
-                color: AppColors.accent,
-              ),
-              const SizedBox(width: 12),
-              const Text('Duplicate'),
-            ],
-          ),
-        ),
-        PopupMenuItem(
-          value: 'rename',
-          child: Row(
-            children: [
-              Icon(
-                Icons.drive_file_rename_outline,
-                size: 15,
-                color: AppColors.accent,
-              ),
-              const SizedBox(width: 12),
-              const Text('Rename'),
-            ],
-          ),
-        ),
-        PopupMenuItem(
-          value: 'workspace',
-          child: Row(
-            children: [
-              Icon(
-                inWorkspace
-                    ? Icons.dashboard_customize
-                    : Icons.dashboard_outlined,
-                size: 15,
-                color: AppColors.accent,
-              ),
-              const SizedBox(width: 12),
-              Text(inWorkspace ? 'Remove from workspace' : 'Tile in workspace'),
-            ],
-          ),
-        ),
-        PopupMenuItem(
-          value: 'close',
-          child: Row(
-            children: [
-              const Icon(Icons.close, size: 15, color: AppColors.danger),
-              const SizedBox(width: 12),
-              const Text('Close'),
-            ],
-          ),
-        ),
-      ],
+      items: _tabMenuItems(inWorkspace: inWorkspace),
     );
+    if (!mounted) return;
     switch (action) {
       case 'reconnect':
         widget.onReconnect();
@@ -1012,6 +957,50 @@ class SessionTabState extends ConsumerState<SessionTab> {
   }
 }
 
+/// The context menu shared by terminal and remote desktop tabs.
+///
+/// [inWorkspace] is `null` for sessions that cannot be tiled: the workspace
+/// only holds terminals, so the entry is shown disabled for remote desktops.
+List<PopupMenuEntry<String>> _tabMenuItems({required bool? inWorkspace}) {
+  PopupMenuItem<String> item(
+    String value,
+    IconData icon,
+    String label, {
+    bool enabled = true,
+    Color? color,
+  }) => PopupMenuItem(
+    value: value,
+    enabled: enabled,
+    child: Row(
+      children: [
+        Icon(
+          icon,
+          size: 15,
+          color: enabled ? color ?? AppColors.accent : AppColors.textFaint,
+        ),
+        const SizedBox(width: 12),
+        Text(label),
+      ],
+    ),
+  );
+
+  return [
+    item('reconnect', Icons.refresh, 'Reconnect'),
+    item('duplicate', Icons.content_copy_outlined, 'Duplicate'),
+    item('rename', Icons.drive_file_rename_outline, 'Rename'),
+    if (inWorkspace == true)
+      item('workspace', Icons.dashboard_customize, 'Remove from workspace')
+    else
+      item(
+        'workspace',
+        Icons.dashboard_outlined,
+        'Tile in workspace',
+        enabled: inWorkspace != null,
+      ),
+    item('close', Icons.close, 'Close', color: AppColors.danger),
+  ];
+}
+
 Color sessionStatusColor(SessionStatus status) {
   switch (status) {
     case SessionStatus.connecting:
@@ -1028,8 +1017,10 @@ Color sessionStatusColor(SessionStatus status) {
 class _SidebarToggleButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final inTerminals = ref.watch(appSectionProvider) == AppSection.terminals;
-    if (!inTerminals) return const SizedBox.shrink();
+    final section = ref.watch(appSectionProvider);
+    if (section != AppSection.terminals && section != AppSection.remotes) {
+      return const SizedBox.shrink();
+    }
     final open = ref.watch(terminalSnippetsOpenProvider);
     return _TitleBarButton(
       icon: open ? Icons.menu_open : Icons.menu,
@@ -1247,57 +1238,9 @@ class _RemoteTabState extends State<_RemoteTab> {
     final action = await showContextMenuAt<String>(
       context: context,
       globalPosition: position,
-      items: [
-        PopupMenuItem(
-          value: 'reconnect',
-          child: Row(
-            children: [
-              Icon(Icons.refresh, size: 15, color: AppColors.accent),
-              const SizedBox(width: 12),
-              const Text('Reconnect'),
-            ],
-          ),
-        ),
-        PopupMenuItem(
-          value: 'duplicate',
-          child: Row(
-            children: [
-              Icon(
-                Icons.content_copy_outlined,
-                size: 15,
-                color: AppColors.accent,
-              ),
-              const SizedBox(width: 12),
-              const Text('Duplicate'),
-            ],
-          ),
-        ),
-        PopupMenuItem(
-          value: 'rename',
-          child: Row(
-            children: [
-              Icon(
-                Icons.drive_file_rename_outline,
-                size: 15,
-                color: AppColors.accent,
-              ),
-              const SizedBox(width: 12),
-              const Text('Rename'),
-            ],
-          ),
-        ),
-        PopupMenuItem(
-          value: 'close',
-          child: Row(
-            children: [
-              const Icon(Icons.close, size: 15, color: AppColors.danger),
-              const SizedBox(width: 12),
-              const Text('Close'),
-            ],
-          ),
-        ),
-      ],
+      items: _tabMenuItems(inWorkspace: null),
     );
+    if (!mounted) return;
     switch (action) {
       case 'reconnect':
         widget.onReconnect();
