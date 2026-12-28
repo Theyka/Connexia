@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/db/database.dart';
 import '../state/nav.dart';
+import '../../core/sync/team_controller.dart';
 import '../../core/sync/team_providers.dart';
 import '../state/providers.dart';
 import '../theme/app_colors.dart';
@@ -185,6 +186,11 @@ class _SnippetsScreenState extends ConsumerState<SnippetsScreen>
     _scheduleSelectionBarSync();
     ref.listen<SnippetEditorRequest?>(snippetEditorRequestProvider, (_, next) {
       if (next == null) return;
+      // The terminal and remote sections edit snippets in place.
+      final section = ref.read(appSectionProvider);
+      if (section == AppSection.terminals || section == AppSection.remotes) {
+        return;
+      }
       ref.read(snippetEditorRequestProvider.notifier).state = null;
       _handleRequest(next);
     });
@@ -993,6 +999,9 @@ class _SnippetEditorPanelState extends ConsumerState<SnippetEditorPanel> {
         .upsertSnippet(
           SnippetsCompanion(
             id: drift.Value(widget.snippet?.id ?? const Uuid().v4()),
+            workspaceId: widget.snippet != null
+                ? const drift.Value.absent()
+                : drift.Value(ref.read(activeWorkspaceIdProvider)),
             title: drift.Value(title),
             command: drift.Value(command),
             createdAt: drift.Value(widget.snippet?.createdAt ?? DateTime.now()),
