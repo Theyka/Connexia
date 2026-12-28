@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/db/database.dart';
 import '../../core/ssh/tunnel_manager.dart';
+import '../../core/sync/team_providers.dart';
 import '../state/nav.dart';
 import '../state/providers.dart';
 import '../theme/app_colors.dart';
@@ -74,7 +75,7 @@ class _TunnelsScreenState extends ConsumerState<TunnelsScreen>
 
   Future<void> _deleteSelection() async {
     final tunnels =
-        ref.read(watchTunnelsProvider).valueOrNull ?? const <Tunnel>[];
+        ref.read(scopedTunnelsProvider).valueOrNull ?? const <Tunnel>[];
     final selected = tunnels
         .where((t) => multiSelected.contains(t.id))
         .toList(growable: false);
@@ -157,7 +158,7 @@ class _TunnelsScreenState extends ConsumerState<TunnelsScreen>
 
   Future<List<Tunnel>> _selectedTunnels() async {
     final tunnels =
-        ref.read(watchTunnelsProvider).valueOrNull ?? const <Tunnel>[];
+        ref.read(scopedTunnelsProvider).valueOrNull ?? const <Tunnel>[];
     return tunnels
         .where((t) => multiSelected.contains(t.id))
         .toList(growable: false);
@@ -208,7 +209,7 @@ class _TunnelsScreenState extends ConsumerState<TunnelsScreen>
       });
     });
 
-    final tunnelsAsync = ref.watch(watchTunnelsProvider);
+    final tunnelsAsync = ref.watch(scopedTunnelsProvider);
 
     return tunnelsAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
