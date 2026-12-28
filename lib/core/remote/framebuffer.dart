@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -37,31 +38,46 @@ class Framebuffer extends ChangeNotifier {
   /// Copy a tightly packed RGBA [src] rectangle into the framebuffer.
   void apply(int x, int y, int w, int h, Uint8List src) {
     if (w <= 0 || h <= 0) return;
-    final expected = w * h * 4;
-    final available = src.length;
-    if (available < expected) return;
-    for (var row = 0; row < h; row++) {
-      final dy = y + row;
-      if (dy < 0 || dy >= height) continue;
-      final dstStart = (dy * width + x) * 4;
-      final srcStart = row * w * 4;
-      final copyLen = w * 4;
-      if (dstStart + copyLen > _pixels.length) continue;
-      _pixels.setRange(dstStart, dstStart + copyLen, src, srcStart);
+    if (src.length < w * h * 4) return;
+    final clip = _clip(x, y, w, h);
+    if (clip == null) return;
+    final rowBytes = (clip.right - clip.left) * 4;
+    for (var dy = clip.top; dy < clip.bottom; dy++) {
+      final dstStart = (dy * width + clip.left) * 4;
+      final srcStart = ((dy - y) * w + (clip.left - x)) * 4;
+      _pixels.setRange(dstStart, dstStart + rowBytes, src, srcStart);
     }
     _dirty = true;
   }
 
-  /// Return a tightly packed RGBA copy of the requested region.
+  /// The part of a rectangle that lies inside the framebuffer, as absolute
+  /// coordinates with exclusive right/bottom, or `null` when there is none.
+  ({int left, int top, int right, int bottom})? _clip(
+    int x,
+    int y,
+    int w,
+    int h,
+  ) {
+    final left = math.max(x, 0);
+    final top = math.max(y, 0);
+    final right = math.min(x + w, width);
+    final bottom = math.min(y + h, height);
+    if (left >= right || top >= bottom) return null;
+    return (left: left, top: top, right: right, bottom: bottom);
+  }
+
+  /// Return a tightly packed RGBA copy of the requested region. Anything
+  /// outside the framebuffer is left transparent.
   Uint8List copyRegion(int x, int y, int w, int h) {
+    if (w <= 0 || h <= 0) return Uint8List(0);
     final out = Uint8List(w * h * 4);
-    for (var row = 0; row < h; row++) {
-      final dy = y + row;
-      if (dy < 0 || dy >= height) continue;
-      final srcStart = (dy * width + x) * 4;
-      final dstStart = row * w * 4;
-      if (srcStart + w * 4 > _pixels.length) continue;
-      out.setRange(dstStart, dstStart + w * 4, _pixels, srcStart);
+    final clip = _clip(x, y, w, h);
+    if (clip == null) return out;
+    final rowBytes = (clip.right - clip.left) * 4;
+    for (var sy = clip.top; sy < clip.bottom; sy++) {
+      final srcStart = (sy * width + clip.left) * 4;
+      final dstStart = ((sy - y) * w + (clip.left - x)) * 4;
+      out.setRange(dstStart, dstStart + rowBytes, _pixels, srcStart);
     }
     return out;
   }
