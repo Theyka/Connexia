@@ -105,7 +105,7 @@ func persistUserKeyID(id string) {
 	}
 }
 
-func HandleRequest(w http.ResponseWriter, r *http.Request, account *model.User, userId string) {
+func HandleRequest(w http.ResponseWriter, r *http.Request, account state.UserInfo, userId string) {
 	path := r.URL.Path
 
 	if path == "/api/me/key" {
@@ -208,7 +208,11 @@ func handleGetUserKey(w http.ResponseWriter, userId string) {
 		httpx.SendJSON(w, 200, map[string]any{"hasKey": false})
 		return
 	}
-	httpx.SendJSON(w, 200, map[string]any{"hasKey": true, "publicKey": uk.PublicKey})
+	// Only the account itself gets here. The private key is encrypted with a key
+	// derived from the password, and every new device needs it.
+	httpx.SendJSON(w, 200, map[string]any{
+		"hasKey": true, "publicKey": uk.PublicKey, "wrappedPrivateKey": uk.WrappedPrivateKey,
+	})
 }
 
 func handleSetUserKey(w http.ResponseWriter, r *http.Request, userId string) {
@@ -231,13 +235,17 @@ func handleSetUserKey(w http.ResponseWriter, r *http.Request, userId string) {
 	}
 	uk := &model.UserKey{UserID: userId, PublicKey: body.PublicKey, WrappedPrivateKey: body.WrappedPrivateKey}
 	state.St.Mu.Lock()
+	defer state.St.Mu.Unlock()
+	if state.St.Users[userId] == nil {
+		httpx.SendError(w, 401, "unknown account")
+		return
+	}
 	state.St.UserKeys[userId] = uk
-	state.St.Mu.Unlock()
 	persistUserKeyID(userId)
 	httpx.SendJSON(w, 200, map[string]any{"saved": true})
 }
 
-func handleCreateTeam(w http.ResponseWriter, r *http.Request, account *model.User, userId string) {
+func handleCreateTeam(w http.ResponseWriter, r *http.Request, account state.UserInfo, userId string) {
 	var body struct {
 		Name       string `json:"name"`
 		WrappedKey string `json:"wrappedKey"`
@@ -338,7 +346,7 @@ func handleGetTeam(w http.ResponseWriter, wsID, userId string) {
 	})
 }
 
-func handleRenameTeam(w http.ResponseWriter, r *http.Request, wsID string, account *model.User, userId string) {
+func handleRenameTeam(w http.ResponseWriter, r *http.Request, wsID string, account state.UserInfo, userId string) {
 	var body struct {
 		Name string `json:"name"`
 	}
@@ -378,7 +386,7 @@ func handleRenameTeam(w http.ResponseWriter, r *http.Request, wsID string, accou
 	httpx.SendJSON(w, 200, map[string]any{"name": name})
 }
 
-func handleDeleteTeam(w http.ResponseWriter, r *http.Request, wsID string, account *model.User, userId string) {
+func handleDeleteTeam(w http.ResponseWriter, r *http.Request, wsID string, account state.UserInfo, userId string) {
 	if !teamMutateAllowed(r) {
 		httpx.SendError(w, 429, "too many requests")
 		return
@@ -413,7 +421,7 @@ func handleDeleteTeam(w http.ResponseWriter, r *http.Request, wsID string, accou
 	httpx.SendJSON(w, 200, map[string]any{"deleted": true})
 }
 
-func handleInvite(w http.ResponseWriter, r *http.Request, wsID string, account *model.User, userId string) {
+func handleInvite(w http.ResponseWriter, r *http.Request, wsID string, account state.UserInfo, userId string) {
 	var body struct {
 		Email string `json:"email"`
 	}
@@ -474,7 +482,7 @@ func handleInvite(w http.ResponseWriter, r *http.Request, wsID string, account *
 	httpx.SendJSON(w, 200, map[string]any{"userId": targetID, "publicKey": uk.PublicKey, "email": target.Email})
 }
 
-func handleAddMember(w http.ResponseWriter, r *http.Request, wsID, uid string, account *model.User, userId string) {
+func handleAddMember(w http.ResponseWriter, r *http.Request, wsID, uid string, account state.UserInfo, userId string) {
 	var body struct {
 		Role       string `json:"role"`
 		WrappedKey string `json:"wrappedKey"`
@@ -540,7 +548,7 @@ func handleAddMember(w http.ResponseWriter, r *http.Request, wsID, uid string, a
 	httpx.SendJSON(w, 200, map[string]any{"ok": true})
 }
 
-func handleSetMemberRole(w http.ResponseWriter, r *http.Request, wsID, uid string, account *model.User, userId string) {
+func handleSetMemberRole(w http.ResponseWriter, r *http.Request, wsID, uid string, account state.UserInfo, userId string) {
 	var body struct {
 		Role string `json:"role"`
 	}
@@ -588,7 +596,7 @@ func handleSetMemberRole(w http.ResponseWriter, r *http.Request, wsID, uid strin
 	httpx.SendJSON(w, 200, map[string]any{"ok": true})
 }
 
-func handleRemoveMember(w http.ResponseWriter, r *http.Request, wsID, uid string, account *model.User, userId string) {
+func handleRemoveMember(w http.ResponseWriter, r *http.Request, wsID, uid string, account state.UserInfo, userId string) {
 	if !teamMutateAllowed(r) {
 		httpx.SendError(w, 429, "too many requests")
 		return
@@ -643,7 +651,7 @@ func handleRemoveMember(w http.ResponseWriter, r *http.Request, wsID, uid string
 	httpx.SendJSON(w, 200, map[string]any{"ok": true})
 }
 
-func handleKeyRotate(w http.ResponseWriter, r *http.Request, wsID string, account *model.User, userId string) {
+func handleKeyRotate(w http.ResponseWriter, r *http.Request, wsID string, account state.UserInfo, userId string) {
 	var body struct {
 		Members []struct {
 			UserID     string `json:"userId"`
@@ -750,7 +758,7 @@ func handleTeamSyncGet(w http.ResponseWriter, wsID, userId string) {
 	})
 }
 
-func handleTeamSyncPost(w http.ResponseWriter, r *http.Request, wsID string, account *model.User, userId string) {
+func handleTeamSyncPost(w http.ResponseWriter, r *http.Request, wsID string, account state.UserInfo, userId string) {
 	var body struct {
 		Revision int    `json:"revision"`
 		Blob     string `json:"blob"`
