@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import '../../core/db/database.dart';
 import '../../core/debug_log.dart';
 import '../../core/host_protocol.dart';
+import '../../core/sync/team_controller.dart';
 import '../state/connection_helpers.dart';
 import '../state/providers.dart';
 import '../theme/app_colors.dart';
@@ -235,11 +236,19 @@ class _HostFormPanelState extends ConsumerState<_HostFormPanel> {
   bool _justSaved = false;
   late final String _draftId;
 
+  /// Where a new host goes. Fixed, so that switching the workspace while the
+  /// form is open doesn't move it.
+  String? _workspaceId;
+
+  /// The encrypted password the host had when the form was opened.
+  late final String? _savedPassword = widget.host?.encryptedPassword;
+
   bool get _isEditing => widget.host != null;
 
   @override
   void initState() {
     super.initState();
+    if (!_isEditing) _workspaceId = ref.read(activeWorkspaceIdProvider);
     final host = widget.host;
     final sw = Stopwatch()..start();
     writeDebugLog(
@@ -284,6 +293,8 @@ class _HostFormPanelState extends ConsumerState<_HostFormPanel> {
       });
     } else {
       _initializing = false;
+      final saved = _savedPassword;
+      if (saved != null) _checkSavedPassword(saved);
     }
   }
 
@@ -349,26 +360,42 @@ class _HostFormPanelState extends ConsumerState<_HostFormPanel> {
     });
   }
 
+  /// Whether to tell the user that a password is stored. Hosts that were
+  /// created without one have an encrypted empty string instead.
+  bool _hasSavedPassword = false;
+
+  Future<void> _checkSavedPassword(String encrypted) async {
+    try {
+      final password = await ref.read(vaultProvider).decrypt(encrypted);
+      if (mounted && password.isNotEmpty) {
+        setState(() => _hasSavedPassword = true);
+      }
+    } catch (_) {}
+  }
+
+  /// The password to store for the current form contents. A blank field keeps
+  /// the password that was already saved: it is never shown in the form.
+  Future<String?> _encryptedPasswordForSave() async {
+    if (_effectiveAuthType != 'password') return null;
+    final password = _password.text.trim();
+    if (password.isEmpty) {
+      if (!_savePassword) return null;
+      if (_isEditing) return _savedPassword;
+    }
+    try {
+      return await ref.read(vaultProvider).encrypt(password);
+    } catch (_) {
+      return _savedPassword;
+    }
+  }
+
   Future<void> _saveNow() async {
     _saveTimer?.cancel();
     final db = ref.read(appDatabaseProvider);
-    final vault = ref.read(vaultProvider);
-
     final authType = _effectiveAuthType;
-
-    String? encryptedPassword;
-    if (authType == 'password') {
-      final password = _password.text.trim();
-      if (password.isNotEmpty) {
-        try {
-          encryptedPassword = await vault.encrypt(password);
-        } catch (_) {
-          encryptedPassword = null;
-        }
-      } else if (!_isEditing && _savePassword) {
-        encryptedPassword = await vault.encrypt('');
-      }
-    }
+    final encryptedPassword = _savePassword
+        ? await _encryptedPasswordForSave()
+        : null;
 
     final effectiveName = _name.text.trim().isEmpty
         ? _address.text.trim()
@@ -388,6 +415,9 @@ class _HostFormPanelState extends ConsumerState<_HostFormPanel> {
     await db.upsertHost(
       HostsCompanion(
         id: drift.Value(_draftId),
+        workspaceId: _isEditing
+            ? const drift.Value.absent()
+            : drift.Value(_workspaceId),
         name: drift.Value(effectiveName),
         address: drift.Value(address),
         port: drift.Value(int.tryParse(_port.text) ?? _protocol.defaultPort),
@@ -396,9 +426,7 @@ class _HostFormPanelState extends ConsumerState<_HostFormPanel> {
         keyId: drift.Value(
           _protocol == HostProtocol.ssh && authType == 'key' ? _keyId : null,
         ),
-        encryptedPassword: drift.Value(
-          (authType == 'password' && _savePassword) ? encryptedPassword : null,
-        ),
+        encryptedPassword: drift.Value(encryptedPassword),
         groupId: drift.Value(_groupId),
         tags: drift.Value(_tags.text.trim()),
         protocol: drift.Value(_protocol.id),
@@ -422,17 +450,9 @@ class _HostFormPanelState extends ConsumerState<_HostFormPanel> {
         : _name.text.trim();
     if (address.isEmpty) return;
 
-    final vault = ref.read(vaultProvider);
     final authType = _effectiveAuthType;
-    String? encryptedPassword;
-    if (authType == 'password') {
-      final password = _password.text.trim();
-      if (password.isNotEmpty) {
-        encryptedPassword = await vault.encrypt(password);
-      } else if (!_isEditing && _savePassword) {
-        encryptedPassword = await vault.encrypt('');
-      }
-    }
+    // A typed password is used for this connection even if it isn't saved.
+    final encryptedPassword = await _encryptedPasswordForSave();
 
     if (!mounted) return;
 
@@ -508,7 +528,13 @@ class _HostFormPanelState extends ConsumerState<_HostFormPanel> {
     controller: _password,
     obscureText: !_showPassword,
     decoration: InputDecoration(
-      labelText: _isEditing ? 'Password (leave blank to keep)' : 'Password',
+      labelText: 'Password',
+      hintText: _hasSavedPassword && _savePassword
+          ? 'Saved — leave blank to keep'
+          : null,
+      floatingLabelBehavior: _hasSavedPassword && _savePassword
+          ? FloatingLabelBehavior.always
+          : null,
       suffixIcon: IconButton(
         tooltip: _showPassword ? 'Hide password' : 'Show password',
         icon: Icon(
@@ -522,16 +548,19 @@ class _HostFormPanelState extends ConsumerState<_HostFormPanel> {
     ),
   );
 
-  Widget _savePasswordTile() => CheckboxListTile(
-    value: _savePassword,
-    onChanged: (v) => setState(() {
-      _savePassword = v ?? true;
-      _markDirty();
-    }),
-    title: const Text('Save password with host'),
-    contentPadding: EdgeInsets.zero,
-    dense: true,
-    controlAffinity: ListTileControlAffinity.leading,
+  Widget _savePasswordTile() => Material(
+    type: MaterialType.transparency,
+    child: CheckboxListTile(
+      value: _savePassword,
+      onChanged: (v) => setState(() {
+        _savePassword = v ?? true;
+        _markDirty();
+      }),
+      title: const Text('Save password with host'),
+      contentPadding: EdgeInsets.zero,
+      dense: true,
+      controlAffinity: ListTileControlAffinity.leading,
+    ),
   );
 
   @override
@@ -1044,6 +1073,9 @@ class _GroupFormPanelState extends ConsumerState<_GroupFormPanel> {
     await db.upsertGroup(
       GroupsCompanion(
         id: drift.Value(widget.group?.id ?? const Uuid().v4()),
+        workspaceId: _isEditing
+            ? const drift.Value.absent()
+            : drift.Value(ref.read(activeWorkspaceIdProvider)),
         name: drift.Value(_name.text.trim()),
         username: drift.Value(
           _username.text.trim().isEmpty ? null : _username.text.trim(),
