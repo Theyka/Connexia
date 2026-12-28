@@ -61,7 +61,13 @@ class TunnelManager extends ChangeNotifier {
 
   Future<void> startAllAuto() async {
     final tunnels = await _db.allTunnels();
-    final auto = tunnels.where((t) => t.autoStart).toList(growable: false);
+    // A remote forward opens this device's network to others. Another member of
+    // a workspace must not be able to have that happen unasked.
+    final auto = tunnels
+        .where(
+          (t) => t.autoStart && !(t.type == 'remote' && t.workspaceId != null),
+        )
+        .toList(growable: false);
     if (auto.isEmpty) return;
     writeDebugLog('tunnel: auto-starting ${auto.length} tunnel(s)');
     for (final t in auto) {
@@ -132,6 +138,7 @@ class TunnelManager extends ChangeNotifier {
       );
 
       rt.client = client;
+      _ensureCurrent(rt);
 
       switch (tunnel.type) {
         case 'local':
@@ -146,6 +153,7 @@ class TunnelManager extends ChangeNotifier {
         default:
           throw StateError('Unknown tunnel type: ${tunnel.type}');
       }
+      _ensureCurrent(rt);
 
       rt.status = TunnelStatus.running;
       rt.connectedAt = DateTime.now();
@@ -161,6 +169,12 @@ class TunnelManager extends ChangeNotifier {
       );
       notifyListeners();
     } catch (e, st) {
+      if (_running[tunnel.id] != rt) {
+        // Stopped (or restarted) while starting: nothing refers to this run
+        // any more, so release whatever it had already opened.
+        await _release(rt);
+        return;
+      }
       rt.error = _friendlyError(e);
       rt.status = TunnelStatus.error;
       unawaited(
@@ -170,22 +184,39 @@ class TunnelManager extends ChangeNotifier {
           '${_friendlyError(e)}\n\nDetails: $e\n\nStack trace:\n$st',
         ),
       );
-      try {
-        await rt.forward?.close();
-      } catch (_) {}
-      try {
-        rt.client?.close();
-      } catch (_) {}
-      rt.forward = null;
-      rt.client = null;
+      await _release(rt);
       notifyListeners();
       _syncKeepAlive();
     }
   }
 
+  /// Throws when [rt] was stopped or replaced while it was still starting.
+  void _ensureCurrent(RunningTunnel rt) {
+    if (_running[rt.id] != rt) throw const SshConnectCancelled();
+  }
+
+  Future<void> _release(RunningTunnel rt) async {
+    final forward = rt.forward;
+    final client = rt.client;
+    rt.forward = null;
+    rt.client = null;
+    try {
+      await forward?.close();
+    } catch (_) {}
+    try {
+      client?.close();
+    } catch (_) {}
+  }
+
+  void _abandonVerification(String id) {
+    final completer = _pendingVerifications.remove(id);
+    if (completer != null && !completer.isCompleted) completer.complete(false);
+  }
+
   Future<void> stop(String id) async {
     final rt = _running.remove(id);
     if (rt == null) return;
+    _abandonVerification(id);
     unawaited(
       _logEvent(
         rt.config,
@@ -196,15 +227,13 @@ class TunnelManager extends ChangeNotifier {
     );
     try {
       if (rt.forward?.remoteForwardHandle != null) {
-        await rt.client?.cancelForwardRemote(rt.forward!.remoteForwardHandle!);
+        // No reply comes if the connection is already dead.
+        await rt.client
+            ?.cancelForwardRemote(rt.forward!.remoteForwardHandle!)
+            .timeout(const Duration(seconds: 2));
       }
     } catch (_) {}
-    try {
-      await rt.forward?.close();
-    } catch (_) {}
-    try {
-      rt.client?.close();
-    } catch (_) {}
+    await _release(rt);
     notifyListeners();
     _syncKeepAlive();
   }
@@ -285,8 +314,7 @@ class TunnelManager extends ChangeNotifier {
     () async {
       try {
         final current = rt.client;
-        if (current != null && !current.isClosed) return;
-        await _reconnectNow(rt);
+        if (current == null || current.isClosed) await _reconnectNow(rt);
         completer.complete();
       } catch (e, st) {
         completer.completeError(e, st);
@@ -350,6 +378,10 @@ class TunnelManager extends ChangeNotifier {
         break;
       default:
         break;
+    }
+    if (_running[rt.id] != rt) {
+      await _release(rt);
+      return;
     }
 
     rt.status = TunnelStatus.running;
@@ -421,8 +453,19 @@ class TunnelManager extends ChangeNotifier {
     completer.complete(accept);
   }
 
+  bool _disposed = false;
+
+  /// Tunnels are torn down asynchronously, so notifications can still arrive
+  /// after [dispose].
+  @override
+  void notifyListeners() {
+    if (_disposed) return;
+    super.notifyListeners();
+  }
+
   @override
   void dispose() {
+    _disposed = true;
     unawaited(stopAll());
     super.dispose();
   }
@@ -591,14 +634,15 @@ class TunnelManager extends ChangeNotifier {
       return true;
     }
 
+    final rt = _running[tunnelId];
+    // Stopped while the lookup was running: nobody is left to ask.
+    if (rt == null) return false;
+    _abandonVerification(tunnelId);
     final completer = Completer<bool>();
     _pendingVerifications[tunnelId] = completer;
-    final rt = _running[tunnelId];
-    if (rt != null) {
-      rt.status = TunnelStatus.connecting;
-      rt.error = 'Awaiting host-key verification...';
-      notifyListeners();
-    }
+    rt.status = TunnelStatus.connecting;
+    rt.error = 'Awaiting host-key verification...';
+    notifyListeners();
     return completer.future.then((accepted) {
       if (accepted) {
         return _hostKeyStore
@@ -668,11 +712,17 @@ class TunnelManager extends ChangeNotifier {
     SSHClient client,
     Tunnel tunnel,
   ) async {
+    final targetPort = tunnel.targetPort;
+    if (targetPort == null) {
+      throw StateError('This tunnel has no target port. Edit it to set one.');
+    }
     final forward = TunnelForward(
       id: tunnel.id,
       type: 'remote',
       bindAddress: tunnel.bindAddress,
       requestedBindPort: tunnel.bindPort,
+      targetHost: tunnel.targetHost ?? 'localhost',
+      targetPort: targetPort,
     );
     final rf = await client.forwardRemote(
       host: tunnel.bindAddress == '127.0.0.1'
@@ -686,7 +736,14 @@ class TunnelManager extends ChangeNotifier {
         '${tunnel.bindAddress}:${tunnel.bindPort}',
       );
     }
-    forward.attachRemote(rf);
+    forward.attachRemote(
+      rf,
+      onError: (e, st) {
+        unawaited(
+          _logEvent(tunnel, 'error', 'Forward error: $e\n\nStack trace:\n$st'),
+        );
+      },
+    );
     rt.actualBindPort = rf.port;
     rt.forward = forward;
   }
