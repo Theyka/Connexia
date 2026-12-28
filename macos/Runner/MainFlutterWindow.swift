@@ -54,13 +54,15 @@ extension NSApplication {
 }
 
 class MainFlutterWindow: NSWindow {
-  
-  
-  
   private static let flutterBarHeight: CGFloat = 40
 
-  private var lightFrameObservations: [NSKeyValueObservation] = []
-  private var lightAlignmentInstalled = false
+  /// Notification tokens that keep the traffic lights aligned. These are plain
+  /// notifications rather than key-value observations: AppKit destroys and
+  /// rebuilds the title bar (e.g. around full screen), and a button that goes
+  /// away while it is still being observed through KVO aborts the app.
+  private var lightObservers: [NSObjectProtocol] = []
+  private var isAdjustingLights = false
+  private var lightAlignmentScheduled = false
 
   private var debugLogging = false
 
@@ -117,15 +119,7 @@ class MainFlutterWindow: NSWindow {
     }
     self.keyboardChannel = channel
 
-    self.keyMonitor = NSEvent.addLocalMonitorForEvents(
-      matching: [.keyDown, .keyUp]
-    ) { [weak self] event in
-      guard let self, self.keyboardLocked else { return event }
-      guard event.modifierFlags.contains(.command),
-            let remapped = connexiaRemapCommandToControl(event)
-      else { return event }
-      return remapped
-    }
+    installKeyMonitor()
 
     // The window keeps an invisible native title bar over the top of Flutter's
     // own 40pt bar. Single clicks pass through to Flutter, but AppKit also
@@ -188,36 +182,116 @@ class MainFlutterWindow: NSWindow {
 
   override func becomeKey() {
     super.becomeKey()
+    // `close()` removes these, and a closed window can be shown again.
+    installKeyMonitor()
+    installLightObservers()
     alignTrafficLights()
   }
 
-  private func alignTrafficLights() {
-    let buttons = [
-      standardWindowButton(.closeButton),
-      standardWindowButton(.miniaturizeButton),
-      standardWindowButton(.zoomButton),
-    ].compactMap { $0 }
-    guard !buttons.isEmpty else { return }
+  override func close() {
+    removeObservers()
+    super.close()
+  }
 
-    for button in buttons {
-      applyLightOffset(button)
+  deinit {
+    if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+    for observer in lightObservers {
+      NotificationCenter.default.removeObserver(observer)
+    }
+  }
+
+  private func installKeyMonitor() {
+    guard keyMonitor == nil else { return }
+    keyMonitor = NSEvent.addLocalMonitorForEvents(
+      matching: [.keyDown, .keyUp]
+    ) { [weak self] event in
+      guard let self, self.keyboardLocked else { return event }
+      guard event.modifierFlags.contains(.command),
+            let remapped = connexiaRemapCommandToControl(event)
+      else { return event }
+      return remapped
+    }
+  }
+
+  private func removeObservers() {
+    if let keyMonitor {
+      NSEvent.removeMonitor(keyMonitor)
+      self.keyMonitor = nil
+    }
+    for observer in lightObservers {
+      NotificationCenter.default.removeObserver(observer)
+    }
+    lightObservers.removeAll()
+  }
+
+  private var trafficLights: [NSButton] {
+    let types: [NSWindow.ButtonType] = [
+      .closeButton, .miniaturizeButton, .zoomButton,
+    ]
+    return types.compactMap { self.standardWindowButton($0) }
+  }
+
+  private func installLightObservers() {
+    guard lightObservers.isEmpty else { return }
+    let center = NotificationCenter.default
+
+    // AppKit has finished its own title bar layout when it posts these.
+    for name in [
+      NSWindow.didResizeNotification,
+      NSWindow.didExitFullScreenNotification,
+    ] {
+      lightObservers.append(
+        center.addObserver(forName: name, object: self, queue: nil) {
+          [weak self] _ in self?.alignTrafficLights()
+        }
+      )
     }
 
-    if lightAlignmentInstalled { return }
-    lightAlignmentInstalled = true
-    for button in buttons {
-      lightFrameObservations.append(
-        button
-          .observe(\.frame, options: [.new]) { [weak self] button, _ in
-            self?.applyLightOffset(button)
-          }
-      )
+    // AppKit also moves the buttons on its own, for example when the window's
+    // title or key state changes. Filtering by window instead of observing the
+    // individual buttons keeps working after they have been recreated.
+    lightObservers.append(
+      center.addObserver(
+        forName: NSView.frameDidChangeNotification, object: nil, queue: nil
+      ) { [weak self] notification in
+        guard let self, !self.isAdjustingLights,
+              let button = notification.object as? NSButton,
+              button.window === self,
+              self.trafficLights.contains(button)
+        else { return }
+        self.scheduleLightAlignment()
+      }
+    )
+  }
+
+  /// Aligns after AppKit has finished the layout pass that is moving the
+  /// buttons, instead of changing their frames in the middle of it.
+  private func scheduleLightAlignment() {
+    guard !lightAlignmentScheduled else { return }
+    lightAlignmentScheduled = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.lightAlignmentScheduled = false
+      self.alignTrafficLights()
+    }
+  }
+
+  private func alignTrafficLights() {
+    // In full screen the buttons live in AppKit's own overlay title bar.
+    guard !isAdjustingLights, !styleMask.contains(.fullScreen) else { return }
+    // Moving a button notifies the observer above. Ignoring that also means a
+    // position AppKit rounds or clamps cannot trigger another attempt.
+    isAdjustingLights = true
+    defer { isAdjustingLights = false }
+    for button in trafficLights {
+      button.postsFrameChangedNotifications = true
+      applyLightOffset(button)
     }
   }
 
   private func applyLightOffset(_ button: NSButton) {
     guard let superview = button.superview else { return }
-    
+
     let targetFromTop =
       Self.flutterBarHeight / 2 - button.bounds.height / 2
     let targetY = superview.isFlipped
