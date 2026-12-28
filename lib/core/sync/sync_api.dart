@@ -224,7 +224,10 @@ class SyncApi {
     }
   }
 
-  Future<({bool hasKey, String? publicKey})> getUserKey() async {
+  /// The account's own key pair. The private key is encrypted with the sync
+  /// key; it is `null` when the server is too old to return it.
+  Future<({bool hasKey, String? publicKey, String? wrappedPrivateKey})>
+  getUserKey() async {
     final res = await http
         .get(_uri('/api/me/key'), headers: _headers)
         .timeout(const Duration(seconds: 15));
@@ -235,6 +238,7 @@ class SyncApi {
     return (
       hasKey: body['hasKey'] == true,
       publicKey: body['publicKey'] as String?,
+      wrappedPrivateKey: body['wrappedPrivateKey'] as String?,
     );
   }
 
