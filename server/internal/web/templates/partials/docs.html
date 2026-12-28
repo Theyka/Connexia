@@ -1,0 +1,78 @@
+{{/* Everything around the text of a documentation page. */}}
+{{define "docsTop"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+  {{template "pageHead" .}}
+  {{template "seo" .}}
+  {{template "landingHead" .}}
+</head>
+<body class="lp">
+{{template "header" .}}
+
+<main>
+  <div class="lp-container lp-docs">
+
+    <!-- Sticky menu (desktop) -->
+    <aside class="lp-docs-nav" aria-label="Documentation">
+      <h5>Documentation</h5>
+      {{template "docsLinks" .}}
+
+      <div class="lp-docs-help">
+        Something missing or wrong?
+        <a href="https://github.com/Theyka/Connexia/issues">
+          {{icon "github" "ico-fill"}}
+          Open an issue
+        </a>
+      </div>
+    </aside>
+
+    <article class="lp-prose">
+
+      <!-- Collapsible menu (phones) -->
+      <details class="lp-mtoc">
+        <summary>Documentation menu</summary>
+        <nav>{{template "docsLinks" .}}</nav>
+      </details>
+
+      <span class="lp-eyebrow">Documentation</span>
+{{end}}
+
+{{define "docsBottom"}}
+    </article>
+  </div>
+</main>
+
+{{template "footer" .}}
+<script src="/assets/js/site.js"></script>
+</body>
+</html>
+{{end}}
+
+{{/* All documentation pages, with the sections of the open one. */}}
+{{define "docsLinks"}}
+      <a href="/docs"{{if eq .Path "/docs"}} aria-current="page"{{end}}>Overview</a>
+      <a href="/docs/install"{{if eq .Path "/docs/install"}} aria-current="page"{{end}}>Install</a>
+      {{if eq .Path "/docs/install"}}
+      <a class="sub" href="#windows">Windows</a>
+      <a class="sub" href="#macos">macOS</a>
+      <a class="sub" href="#linux">Linux</a>
+      <a class="sub" href="#android">Android</a>
+      {{end}}
+      <a href="/docs/sync"{{if eq .Path "/docs/sync"}} aria-current="page"{{end}}>Accounts &amp; sync</a>
+      {{if eq .Path "/docs/sync"}}
+      <a class="sub" href="#set-up">Set up sync</a>
+      <a class="sub" href="#encryption">Encryption</a>
+      {{end}}
+      <a href="/docs/self-hosting"{{if eq .Path "/docs/self-hosting"}} aria-current="page"{{end}}>Self-hosting</a>
+      {{if eq .Path "/docs/self-hosting"}}
+      <a class="sub" href="#server-binary">Binary</a>
+      <a class="sub" href="#server-docker">Docker</a>
+      <a class="sub" href="#server-coolify">Coolify</a>
+      <a class="sub" href="#server-expose">HTTPS &amp; backups</a>
+      {{end}}
+      <a href="/docs/api"{{if eq .Path "/docs/api"}} aria-current="page"{{end}}>API &amp; configuration</a>
+      {{if eq .Path "/docs/api"}}
+      <a class="sub" href="#endpoints">Endpoints</a>
+      <a class="sub" href="#config">Configuration</a>
+      {{end}}
+{{end}}

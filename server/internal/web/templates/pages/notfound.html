@@ -1,0 +1,28 @@
+{{define "notfound"}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  {{template "pageHead" .}}
+  {{template "landingHead" .}}
+</head>
+<body class="lp">
+{{template "header" .}}
+
+<main>
+  <section class="lp-hero lp-hero-short">
+    <div class="lp-container">
+      <h1>Page not found</h1>
+      <p class="lp-lead">This page doesn't exist or has moved.</p>
+      <div class="lp-ctas">
+        <a class="btn primary lg" href="/">Go to the home page</a>
+        <a class="btn ghost lg" href="/docs">Read the docs</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+{{template "footer" .}}
+<script src="/assets/js/site.js"></script>
+</body>
+</html>
+{{end}}

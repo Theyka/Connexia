@@ -77,9 +77,16 @@ func main() {
 	mux.HandleFunc("/admin", withCORS(web.HandleAdmin))
 	mux.HandleFunc("/robots.txt", withCORS(web.HandleRobots))
 	mux.HandleFunc("/sitemap.xml", withCORS(web.HandleSitemap))
+	mux.HandleFunc("/favicon.ico", withCORS(web.HandleFavicon))
 	mux.HandleFunc("/assets/", withCORS(web.HandleAsset))
 
-	mux.HandleFunc("/docs", withCORS(web.HandleDocs))
+	for _, path := range web.PublicPaths() {
+		if path == "/" {
+			continue // served by the fallback handler below
+		}
+		mux.HandleFunc(path, withCORS(web.HandlePublicPage))
+		mux.Handle(path+"/{$}", http.RedirectHandler(path, http.StatusMovedPermanently))
+	}
 	mux.HandleFunc("/dashboard", withCORS(web.HandleDashboard))
 	mux.HandleFunc("/login", withCORS(web.HandleLogin))
 	mux.HandleFunc("/register", withCORS(web.HandleRegister))
@@ -88,7 +95,7 @@ func main() {
 	mux.HandleFunc("/", withCORS(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/":
-			web.HandleHome(w, r)
+			web.HandlePublicPage(w, r)
 			return
 		}
 		teamPath := r.URL.Path == "/api/me/key" ||
@@ -98,6 +105,10 @@ func main() {
 		case "/api/account", "/api/enable-2fa", "/api/confirm-2fa", "/api/disable-2fa",
 			"/api/account/delete", "/api/sync":
 		default:
+			if !strings.HasPrefix(r.URL.Path, "/api/") {
+				web.HandleNotFound(w, r)
+				return
+			}
 			if !teamPath {
 				httpx.SendError(w, 404, "not found")
 				return

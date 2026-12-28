@@ -1,0 +1,144 @@
+{{define "android"}}
+{{template "featureTop" .}}
+  <section class="lp-hero">
+    <div class="lp-container">
+      <h1>A free SSH client for Android</h1>
+      <p class="lp-lead">
+        Fix a server from your phone. Connexia opens SSH terminals, files, tunnels and even full remote desktops,
+        with the same hosts and keys as your computer.
+      </p>
+      <div class="lp-ctas">
+        <a class="btn primary lg" href="https://github.com/Theyka/Connexia/releases/latest/download/app-release.apk">Download the APK</a>
+        <a class="btn ghost lg" href="/docs/install#android">How to install it</a>
+      </div>
+    </div>
+
+    <div class="lp-phones" role="img" aria-label="Connexia on a phone: a host list and an SSH terminal">
+      <div class="lp-phone app-dark">
+        <div class="lp-phone-h">Hosts</div>
+        <div class="lp-tile sel"><span class="lp-badge-ic" style="--c:#3ddc97">W</span><div><b>web-01</b><small>deploy@10.0.1.21</small></div><i class="lp-dot"></i></div>
+        <div class="lp-tile"><span class="lp-badge-ic" style="--c:#f5b841">D</span><div><b>db-primary</b><small>admin@10.0.2.5</small></div><i class="lp-dot"></i></div>
+        <div class="lp-tile"><span class="lp-badge-ic" style="--c:#5b9df7">B</span><div><b>win-build</b><small>RDP, 10.0.4.12</small></div><i class="lp-dot"></i></div>
+        <div class="lp-tile"><span class="lp-badge-ic" style="--c:#c792ea">P</span><div><b>lab-pi</b><small>VNC, 10.0.3.7</small></div><i class="lp-dot off"></i></div>
+      </div>
+      <div class="lp-phone app-dark">
+        <div class="lp-phone-h"><i class="lp-dot"></i>web-01</div>
+        <div class="lp-term">
+          <div><span class="p">deploy@web-01</span>:~$ uptime</div>
+          <div class="d">13:04 up 42 days, load 0.18</div>
+          <div><span class="p">deploy@web-01</span>:~$ df -h /</div>
+          <div class="d">/dev/sda1 80G 31G 46G 41%</div>
+          <div><span class="p">deploy@web-01</span>:~$ <span class="lp-caret"></span></div>
+        </div>
+        <div class="lp-keys"><span>Esc</span><span>Tab</span><span>Ctrl</span><span>Alt</span><span>Home</span></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="lp-container lp-page">
+    <article class="lp-prose">
+      <h2>A terminal you can use with thumbs</h2>
+      <p>
+        Phone keyboards have no Esc or Ctrl, so Connexia adds a row with them.
+        It also has Tab, Alt, the arrow keys, Home, End and Page Up and Down.
+        Pinch to change the text size, and save long commands as snippets so you don't have to type them.
+      </p>
+      <div class="lp-shots">{{shot "android-hosts" "The host list in Connexia for Android"}}{{shot "android-terminal" "An SSH terminal in Connexia for Android"}}</div>
+
+      <h2>Windows and Linux desktops by touch</h2>
+      <p>RDP and VNC work on the phone as well. The screen behaves like a laptop trackpad:</p>
+      <div class="lp-doc-table">
+        <table>
+          <thead><tr><th>Gesture</th><th>What it does</th></tr></thead>
+          <tbody>
+            <tr><td>Tap</td><td>Left click</td></tr>
+            <tr><td>Press and hold</td><td>Right click</td></tr>
+            <tr><td>Drag</td><td>Move the cursor</td></tr>
+            <tr><td>Drag with two fingers</td><td>Scroll</td></tr>
+          </tbody>
+        </table>
+      </div>
+      {{shot "android-remote" "A remote desktop in Connexia for Android"}}
+
+      <h2>Set up once, on your computer</h2>
+      <p>
+        Adding hosts and keys is easier with a real keyboard.
+        Do it on Windows, macOS or Linux, sign in to <a href="/docs/sync">sync</a>, and they appear on your phone.
+        Everything is encrypted before it leaves your device. You can also skip the account and use the phone on its own.
+      </p>
+
+      <h2>Tunnels that stay up</h2>
+      <p>
+        Android likes to stop apps you aren't looking at.
+        While an SSH tunnel is running, Connexia shows a notification that lets it keep working in the background.
+      </p>
+
+      <h2>Install it</h2>
+      <ol>
+        <li>On your phone, <a href="https://github.com/Theyka/Connexia/releases/latest/download/app-release.apk">download the APK</a>.</li>
+        <li>Open the file. The first time, Android asks you to allow installs from your browser or file manager.</li>
+        <li>Open Connexia and add a host, or sign in to load the ones you have.</li>
+      </ol>
+      <p>One APK covers arm64, armv7 and x86_64 devices.</p>
+
+      <h2>Keep reading</h2>
+      <div class="lp-install">
+        <a href="/remote-desktop">
+          {{icon "monitor"}}
+          <span>
+            <b>RDP and VNC</b>
+            <small>Desktops next to your terminals</small>
+          </span>
+        </a>
+        <a href="/self-hosted">
+          {{icon "server"}}
+          <span>
+            <b>Self-hosted sync</b>
+            <small>Keep the encrypted data on your server</small>
+          </span>
+        </a>
+        <a href="/termius-alternative">
+          {{icon "list"}}
+          <span>
+            <b>Compared with Termius</b>
+            <small>Price, sync, protocols and teams</small>
+          </span>
+        </a>
+        <a href="/docs/install">
+          {{icon "download"}}
+          <span>
+            <b>Other platforms</b>
+            <small>Windows, macOS and Linux</small>
+          </span>
+        </a>
+      </div>
+    </article>
+  </div>
+
+  <section class="lp-end">
+    <div class="lp-container lp-faq">
+      <div class="lp-head lp-reveal"><h2>Questions, answered</h2></div>
+      <div class="lp-accs lp-reveal">
+          <details class="lp-acc" name="faq" open>
+            <summary>Is there an iPhone or iPad version?</summary>
+            <p>Not yet. An iOS version is in development.</p>
+          </details>
+          <details class="lp-acc" name="faq">
+            <summary>Do I need an account?</summary>
+            <p>No. You only need one to sync with your other devices or share a team workspace.</p>
+          </details>
+          <details class="lp-acc" name="faq">
+            <summary>Is it safe to install an APK?</summary>
+            <p>Only install it from connexia.run or the project's <a href="https://github.com/Theyka/Connexia/releases">GitHub releases</a>. The source code is public, so you can also build it yourself.</p>
+          </details>
+          <details class="lp-acc" name="faq">
+            <summary>Can I copy text between the phone and a remote desktop?</summary>
+            <p>Not with RDP yet. Clipboard sharing works in the desktop apps.</p>
+          </details>
+      </div>
+    </div>
+
+    {{template "cta"}}
+  </section>
+{{template "featureBottom" .}}
+{{end}}

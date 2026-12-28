@@ -1,0 +1,131 @@
+{{define "remote-desktop"}}
+{{template "featureTop" .}}
+  <section class="lp-hero lp-hero-short">
+    <div class="lp-container">
+      <h1>RDP and VNC, next to your SSH terminals</h1>
+      <p class="lp-lead">
+        Open a Windows desktop, a Raspberry Pi and a Linux shell from the same host list, in the same window.
+        Free for Windows, macOS, Linux and Android.
+      </p>
+      <div class="lp-ctas">
+        <a class="btn primary lg" href="/#downloads">Download Connexia</a>
+        <a class="btn ghost lg" href="#limits">See the current limits</a>
+      </div>
+    </div>
+  </section>
+
+  <div class="lp-container lp-page">
+    <article class="lp-prose">
+      <h2>One list for every machine</h2>
+      <p>
+        Pick a protocol when you add a host: RDP, VNC, SSH or Telnet.
+        They share the same groups, tags, search and encrypted password storage, and each session opens in its own tab.
+      </p>
+      <div class="lp-card wide">
+        {{template "desktopDemo"}}
+      </div>
+      {{shot "remote-desktop" "A Windows desktop open in Connexia over RDP"}}
+
+      <h2>RDP or VNC?</h2>
+      <div class="lp-doc-table">
+        <table>
+          <thead><tr><th></th><th>RDP</th><th>VNC</th></tr></thead>
+          <tbody>
+            <tr><td>Best for</td><td>Windows PCs and servers</td><td>Linux, Raspberry Pi and most other systems</td></tr>
+            <tr><td>On the remote machine</td><td>Remote Desktop turned on</td><td>A VNC server, such as TigerVNC</td></tr>
+            <tr><td>Sign-in</td><td>Windows username and password, with NLA</td><td>VNC password, or none</td></tr>
+            <tr><td>Resolution</td><td>Presets from 1280×720 to 3840×2160</td><td>Set by the server</td></tr>
+            <tr><td>Usual port</td><td>3389</td><td>5900 or 5901</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2>Reach a desktop safely</h2>
+      <p>
+        Don't open RDP or VNC ports to the internet. VNC traffic isn't encrypted, and Connexia doesn't check RDP certificates yet.
+        If the machine isn't on your own network, go through an SSH tunnel:
+      </p>
+      <ol>
+        <li>Under <strong>Tunnels</strong>, create a local forward through an SSH host that can reach the desktop.</li>
+        <li>Use local port <code>13389</code>, and the desktop's address with port <code>3389</code> as the destination. For VNC, use its port instead.</li>
+        <li>Start the tunnel, then add an RDP host with the address <code>127.0.0.1</code> and port <code>13389</code>.</li>
+      </ol>
+      <p>Turn on auto-start and the tunnel is ready whenever you open the app.</p>
+
+      <h2>Keyboard, mouse and clipboard</h2>
+      <ul>
+        <li><strong>Keyboard lock</strong> sends system shortcuts to the remote machine instead of your own.</li>
+        <li><strong>RDP clipboard</strong> shares text on Windows, macOS and Linux. On Windows it copies files too.</li>
+        <li><strong>Touch</strong> works like a trackpad on <a href="/android">Android</a>.</li>
+      </ul>
+
+      <h2 id="limits">Current limits</h2>
+      <ul>
+        <li>RDP has no sound and shows a single monitor.</li>
+        <li>Changing the RDP resolution reconnects the session.</li>
+        <li>VNC servers that only accept encrypted sign-in methods won't connect. Allow standard VNC password sign-in and use an SSH tunnel.</li>
+        <li>On phones, the clipboard isn't shared with RDP sessions.</li>
+      </ul>
+
+      <h2>Keep reading</h2>
+      <div class="lp-install">
+        <a href="/android">
+          {{icon "android"}}
+          <span>
+            <b>On Android</b>
+            <small>Terminals and desktops on a phone</small>
+          </span>
+        </a>
+        <a href="/termius-alternative">
+          {{icon "list"}}
+          <span>
+            <b>Compared with Termius</b>
+            <small>Price, sync, protocols and teams</small>
+          </span>
+        </a>
+        <a href="/self-hosted">
+          {{icon "server"}}
+          <span>
+            <b>Self-hosted sync</b>
+            <small>Keep the encrypted data on your server</small>
+          </span>
+        </a>
+        <a href="/docs/install">
+          {{icon "download"}}
+          <span>
+            <b>Install Connexia</b>
+            <small>Windows, macOS, Linux and Android</small>
+          </span>
+        </a>
+      </div>
+    </article>
+  </div>
+
+  <section class="lp-end">
+    <div class="lp-container lp-faq">
+      <div class="lp-head lp-reveal"><h2>Questions, answered</h2></div>
+      <div class="lp-accs lp-reveal">
+          <details class="lp-acc" name="faq" open>
+            <summary>Can I connect to Windows Home?</summary>
+            <p>Not over RDP, because Windows Home can't accept Remote Desktop connections. You can install a VNC server on it instead.</p>
+          </details>
+          <details class="lp-acc" name="faq">
+            <summary>Do I need to install anything on the remote machine?</summary>
+            <p>For RDP, no. Turn on Remote Desktop in Windows settings. For VNC, the machine needs a VNC server running.</p>
+          </details>
+          <details class="lp-acc" name="faq">
+            <summary>Does it work from a Mac or Linux computer?</summary>
+            <p>Yes. The desktop app opens RDP and VNC sessions on Windows, macOS and Linux.</p>
+          </details>
+          <details class="lp-acc" name="faq">
+            <summary>Does the connection go through your servers?</summary>
+            <p>No. The app connects straight to the machine, or through your own SSH host if you use a tunnel.</p>
+          </details>
+      </div>
+    </div>
+
+    {{template "cta"}}
+  </section>
+<script src="/assets/js/desktops.js" defer></script>
+{{template "featureBottom" .}}
+{{end}}

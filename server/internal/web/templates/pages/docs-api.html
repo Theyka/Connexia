@@ -1,0 +1,169 @@
+{{define "docs-api"}}
+{{template "docsTop" .}}
+      <h1 class="lp-doc-title">API and configuration</h1>
+      <p class="lp-doc-lead">
+        The endpoints the sync server offers, and the environment variables that configure it.
+      </p>
+
+      <h2 id="endpoints">API endpoints</h2>
+      <p>
+        All endpoints speak JSON. Authenticated calls send the session token as
+        <code>Authorization: Bearer &lt;token&gt;</code>.
+      </p>
+      <div class="lp-doc-table">
+        <table>
+          <thead>
+            <tr>
+              <th>Method</th>
+              <th>Path</th>
+              <th>Purpose</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><span class="lp-method post">POST</span></td>
+              <td><code>/api/register</code></td>
+              <td>Create an account (the first account becomes admin)</td>
+            </tr>
+            <tr>
+              <td><span class="lp-method post">POST</span></td>
+              <td><code>/api/login</code></td>
+              <td>Get a session token (30 days)</td>
+            </tr>
+            <tr>
+              <td><span class="lp-method post">POST</span></td>
+              <td><code>/api/login/2fa</code></td>
+              <td>Complete sign-in with a TOTP code</td>
+            </tr>
+            <tr>
+              <td><span class="lp-method post">POST</span></td>
+              <td><code>/api/verify-email</code></td>
+              <td>Verify an email address with the 6-digit code</td>
+            </tr>
+            <tr>
+              <td><span class="lp-method post">POST</span></td>
+              <td><code>/api/resend-verification</code></td>
+              <td>Request a new verification code</td>
+            </tr>
+            <tr>
+              <td><span class="lp-method get">GET</span></td>
+              <td><code>/api/sync</code></td>
+              <td>Fetch your encrypted snapshot</td>
+            </tr>
+            <tr>
+              <td><span class="lp-method post">POST</span></td>
+              <td><code>/api/sync</code></td>
+              <td>Store the next revision (409 on conflict)</td>
+            </tr>
+            <tr>
+              <td><span class="lp-method get">GET</span></td>
+              <td><code>/api/account</code></td>
+              <td>Account status (email, verification, 2FA)</td>
+            </tr>
+            <tr>
+              <td><span class="lp-method post">POST</span></td>
+              <td><code>/api/account/delete</code></td>
+              <td>Permanently delete the account and its data</td>
+            </tr>
+            <tr>
+              <td><span class="lp-method get">GET</span></td>
+              <td><code>/api/health</code></td>
+              <td>Liveness check</td>
+            </tr>
+            <tr>
+              <td><span class="lp-method get">GET</span></td>
+              <td><code>/api/setup/status</code></td>
+              <td><code>{ "adminExists": bool }</code>, used for first-run setup</td>
+            </tr>
+            <tr>
+              <td><span class="lp-method get">GET</span></td>
+              <td><code>/api/public/stats</code></td>
+              <td>Public server statistics</td>
+            </tr>
+            <tr>
+              <td><span class="lp-method get">GET</span></td>
+              <td><code>/api/admin/users</code></td>
+              <td>List accounts (admin only)</td>
+            </tr>
+            <tr>
+              <td><span class="lp-method post">POST</span></td>
+              <td><code>/api/admin/users/delete</code></td>
+              <td>Delete an account (admin only)</td>
+            </tr>
+            <tr>
+              <td><span class="lp-method post">POST</span></td>
+              <td><code>/api/admin/users/role</code></td>
+              <td>Promote or demote an admin (admin only)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+
+      <!-- ============ Configuration ============ -->
+      <h2 id="config">Configuration</h2>
+      <p>The sync server is configured entirely with environment variables.</p>
+      <div class="lp-doc-table">
+        <table>
+          <thead>
+            <tr>
+              <th>Variable</th>
+              <th>Default</th>
+              <th>Purpose</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>PORT</code></td>
+              <td><code>8047</code></td>
+              <td>Listen port</td>
+            </tr>
+            <tr>
+              <td><code>DATA_DIR</code></td>
+              <td><code>./data</code></td>
+              <td>Where the SQLite database lives</td>
+            </tr>
+            <tr>
+              <td><code>DATABASE_URL</code></td>
+              <td><em>unset</em></td>
+              <td>PostgreSQL connection string; unset means SQLite</td>
+            </tr>
+            <tr>
+              <td><code>SERVER_NAME</code></td>
+              <td><code>Connexia Sync Server</code></td>
+              <td>Name shown on the website and dashboard</td>
+            </tr>
+            <tr>
+              <td><code>SMTP_HOST</code></td>
+              <td><em>unset</em></td>
+              <td>SMTP relay for verification emails</td>
+            </tr>
+            <tr>
+              <td><code>SMTP_PORT</code></td>
+              <td><code>587</code></td>
+              <td>SMTP port (<code>465</code> when <code>SMTP_SECURE=true</code>)</td>
+            </tr>
+            <tr>
+              <td><code>SMTP_SECURE</code></td>
+              <td><code>false</code></td>
+              <td>Use implicit TLS</td>
+            </tr>
+            <tr>
+              <td><code>SMTP_USER</code> / <code>SMTP_PASS</code></td>
+              <td><em>unset</em></td>
+              <td>SMTP AUTH PLAIN credentials</td>
+            </tr>
+            <tr>
+              <td><code>SMTP_FROM</code></td>
+              <td><code>Connexia &lt;noreply@connexia.local&gt;</code></td>
+              <td>Sender address</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        Without SMTP, verification codes are printed to the server log instead of emailed,
+        which is fine for local testing and the first admin setup.
+      </p>
+{{template "docsBottom" .}}
+{{end}}

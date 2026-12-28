@@ -143,8 +143,19 @@ templates in `server/internal/web/templates/`, embedded):
 - `/` — single-page landing with live server stats (accounts, snapshots,
   encrypted bytes, uptime) rendered server-side and auto-refreshed, plus
   feature, pricing and download sections.
-- `/docs` — documentation and self-hosting guide.
+- `/termius-alternative`, `/self-hosted`, `/android`, `/remote-desktop` —
+  feature pages.
+- `/docs` — documentation, with `/docs/install`, `/docs/sync`,
+  `/docs/self-hosting` and `/docs/api`.
 - `/robots.txt`, `/sitemap.xml`.
+
+To add a public page, add an entry to `publicPages` in `internal/web/pages.go`
+and a template in `templates/pages/`. Its route, search tags and sitemap entry
+follow from that. Search engines are always pointed at `https://connexia.run`.
+
+Screenshots go in `internal/web/static/img/shots/` as `.png` or `.jpg`. A page
+shows each one as soon as its file exists: `hosts`, `terminal`, `sftp`,
+`remote-desktop`, `android-hosts`, `android-terminal`, `android-remote`.
 
 Account management is available right from the browser:
 

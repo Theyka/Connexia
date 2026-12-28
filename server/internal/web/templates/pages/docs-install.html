@@ -1,0 +1,87 @@
+{{define "docs-install"}}
+{{template "docsTop" .}}
+      <h1 class="lp-doc-title">Install Connexia</h1>
+      <p class="lp-doc-lead">
+        Connexia runs on Windows, macOS, Linux and Android. It works without an account.
+      </p>
+
+      <p>
+        Grab the build for your platform from the <a href="/#downloads">download section</a>
+        or the <a href="https://github.com/Theyka/Connexia/releases/latest">latest GitHub release</a>.
+        The app works fully offline, too.
+      </p>
+
+      <div class="lp-install">
+        <a href="https://github.com/Theyka/Connexia/releases/latest/download/connexia-setup.exe">
+          {{icon "windows" "ico-fill"}}
+          <span>
+            <b>Windows</b>
+            <small>connexia-setup.exe</small>
+          </span>
+        </a>
+        <a href="https://github.com/Theyka/Connexia/releases/latest/download/connexia-macos-arm64.dmg">
+          {{icon "apple" "ico-fill"}}
+          <span>
+            <b>macOS (Apple Silicon)</b>
+            <small>connexia-macos-arm64.dmg</small>
+          </span>
+        </a>
+        <a href="https://github.com/Theyka/Connexia/releases/latest/download/connexia-linux-x64.tar.gz">
+          {{icon "linux" "ico-fill"}}
+          <span>
+            <b>Linux (x64)</b>
+            <small>connexia-linux-x64.tar.gz</small>
+          </span>
+        </a>
+        <a href="https://github.com/Theyka/Connexia/releases/latest/download/app-release.apk">
+          {{icon "android" "ico-fill"}}
+          <span>
+            <b>Android</b>
+            <small>app-release.apk</small>
+          </span>
+        </a>
+      </div>
+
+      <h2 class="lp-h2s" id="windows">{{icon "windows" "ico-fill"}}Windows</h2>
+      <p>
+        Run <code>connexia-setup.exe</code> and follow the installer.
+        If SmartScreen warns about an unrecognized app, choose <strong>More info → Run anyway</strong>.
+      </p>
+
+      <h2 class="lp-h2s" id="macos">{{icon "apple" "ico-fill"}}macOS</h2>
+      <p>
+        Open the DMG and drag <strong>Connexia</strong> into <strong>Applications</strong>.
+        The build targets Apple Silicon (M-series) Macs.
+      </p>
+      <div class="lp-callout warn">
+        {{icon "alert"}}
+        <p>
+          The macOS build isn't notarized yet, so Gatekeeper blocks the first launch.
+          Try to open it once, then go to <strong>System Settings → Privacy &amp; Security</strong> and choose <strong>Open Anyway</strong>.
+          You can also clear the quarantine flag with the command below.
+        </p>
+      </div>
+      <div class="lp-pre">
+        <pre><code>xattr -dr com.apple.quarantine /Applications/connexia.app</code></pre>
+      </div>
+
+      <h2 class="lp-h2s" id="linux">{{icon "linux" "ico-fill"}}Linux</h2>
+      <p>
+        Extract the archive and start the app from the <code>bundle</code> folder.
+        It needs GTK 3, which is already installed on most desktop distributions.
+      </p>
+      <div class="lp-pre">
+        <pre><code>tar -xzf connexia-linux-x64.tar.gz
+./bundle/connexia</code></pre>
+      </div>
+
+      <h2 class="lp-h2s" id="android">{{icon "android" "ico-fill"}}Android</h2>
+      <p>
+        Download <code>app-release.apk</code> on your phone and open it.
+        Android asks you to allow installs from your browser or file manager the first time.
+        An iOS version is in development.
+      </p>
+
+      <p class="lp-next">Next: <a href="/docs/sync">Accounts and sync</a></p>
+{{template "docsBottom" .}}
+{{end}}

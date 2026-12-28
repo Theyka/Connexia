@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	texttemplate "text/template"
 
 	"connexia/syncserver/internal/admin"
 	"connexia/syncserver/internal/httpx"
@@ -34,11 +33,19 @@ var staticFS = func() fs.FS {
 	return sub
 }()
 
+// siteURL is the official website. Search engines are pointed here from every
+// host that serves these pages, including sync.connexia.run and self-hosted
+// servers, so the copies don't compete with the original.
+const siteURL = "https://connexia.run"
+
 type pageData struct {
-	Current string
-	Name    string
-	Title   string
-	NoIndex bool
+	Path        string
+	Current     string
+	Name        string
+	Title       string
+	Description string
+	Canonical   string
+	NoIndex     bool
 }
 
 type homeData struct {
@@ -55,6 +62,7 @@ type authData struct {
 
 var templateFuncs = template.FuncMap{
 	"icon": icon,
+	"shot": func(name, alt string) template.HTML { return shot(staticFS, name, alt) },
 }
 
 func icon(name string, classes ...string) template.HTML {
@@ -69,10 +77,7 @@ var sitePages = template.Must(template.New("site").Funcs(templateFuncs).ParseFS(
 	"templates/pages/*.html",
 ))
 
-var (
-	robotsTxt   = mustTemplateFile("templates/seo/robots.txt")
-	sitemapTmpl = texttemplate.Must(texttemplate.New("sitemap").Parse(mustTemplateFile("templates/seo/sitemap.xml")))
-)
+var robotsTxt = mustTemplateFile("templates/seo/robots.txt")
 
 func mustTemplateFile(path string) string {
 	b, err := templateFS.ReadFile(path)
@@ -83,24 +88,24 @@ func mustTemplateFile(path string) string {
 }
 
 func renderPage(w http.ResponseWriter, name string, data any) {
+	renderPageStatus(w, http.StatusOK, name, data)
+}
 
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := sitePages.ExecuteTemplate(w, name, data); err != nil {
+func renderPageStatus(w http.ResponseWriter, status int, name string, data any) {
+	var page bytes.Buffer
+	if err := sitePages.ExecuteTemplate(&page, name, data); err != nil {
 		log.Printf("render %s: %v", name, err)
 		httpx.SendError(w, 500, "internal error")
+		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(page.Bytes())
 }
 
-func HandleHome(w http.ResponseWriter, r *http.Request) {
-	renderPage(w, "home", homeData{
-		pageData: pageData{Current: "home", Name: admin.ServerName, Title: "Connexia — Manage Every Server From One Place"},
-		Stats:    admin.CollectStats(),
-	})
-}
-
-func HandleDocs(w http.ResponseWriter, r *http.Request) {
-	renderPage(w, "docs", pageData{Current: "docs", Name: admin.ServerName, Title: "Documentation — Connexia"})
+func HandleNotFound(w http.ResponseWriter, r *http.Request) {
+	renderPageStatus(w, http.StatusNotFound, "notfound", pageData{Name: admin.ServerName, Title: "Page not found — Connexia", NoIndex: true})
 }
 
 func HandleDashboard(w http.ResponseWriter, r *http.Request) {
@@ -148,7 +153,14 @@ func HandleRobots(w http.ResponseWriter, r *http.Request) {
 
 func HandleSitemap(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
-	_ = sitemapTmpl.Execute(w, map[string]string{"Host": r.Host})
+	_ = sitemapTmpl.Execute(w, map[string]any{"Site": siteURL, "Pages": publicPages})
+}
+
+// HandleFavicon serves /favicon.ico, which browsers and crawlers request
+// without looking at the page's icon link.
+func HandleFavicon(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	http.ServeFileFS(w, r, staticFS, "img/favicon.ico")
 }
 
 var etags sync.Map

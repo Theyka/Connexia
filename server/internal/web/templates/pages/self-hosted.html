@@ -1,0 +1,135 @@
+{{define "self-hosted"}}
+{{template "featureTop" .}}
+  <section class="lp-hero lp-hero-short">
+    <div class="lp-container">
+      <h1>Self-hosted sync for your SSH hosts and keys</h1>
+      <p class="lp-lead">
+        Run the Connexia sync server on your own machine. Your devices stay in step,
+        and the encrypted data is stored on your hardware, not ours.
+      </p>
+      <div class="lp-ctas">
+        <a class="btn primary lg" href="/docs/self-hosting">Read the setup guide</a>
+        <a class="btn ghost lg" href="/#downloads">Download the app</a>
+      </div>
+    </div>
+  </section>
+
+  <div class="lp-container lp-page">
+    <article class="lp-prose">
+      <h2>What your server gets to see</h2>
+      <p>
+        The app encrypts your hosts, passwords and keys before it uploads them.
+        Even on your own hardware, a stolen disk or backup doesn't expose your servers.
+      </p>
+      {{template "keepFlow"}}
+      <div class="lp-doc-table">
+        <table>
+          <thead>
+            <tr><th>Stored in readable form</th><th>Stored only as ciphertext or a hash</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Email address and account settings</td><td>Hosts, groups and tunnels</td></tr>
+            <tr><td>When a device last synced</td><td>Passwords and private keys</td></tr>
+            <tr><td>Team audit log: who changed what, and when</td><td>Your account password (scrypt hash)</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2>Start it with Docker</h2>
+      <div class="lp-pre">
+        <pre><code>git clone https://github.com/Theyka/Connexia.git
+cd Connexia
+docker build -t connexia-sync ./server
+docker run -d --name connexia-sync -p 8047:8047 \
+  -v connexia-data:/data connexia-sync</code></pre>
+      </div>
+      <p>Then connect the app:</p>
+      <ol>
+        <li>Open <code>http://your-server:8047/admin</code> and create the first account. It becomes the admin.</li>
+        <li>Put the server behind HTTPS if you will reach it over the internet.</li>
+        <li>In the app, open <strong>Settings → Sync</strong>, choose <strong>Change server</strong> and enter your address.</li>
+        <li>Sign in on each device.</li>
+      </ol>
+      <p>
+        No Docker? There are ready-made <a href="/docs/self-hosting#server-binary">binaries for Linux and Windows</a>,
+        and a guide for <a href="/docs/self-hosting#server-coolify">Coolify</a>.
+      </p>
+
+      <h2>What's included</h2>
+      <ul>
+        <li><strong>Storage without setup.</strong> SQLite is built in. Set <code>DATABASE_URL</code> to use PostgreSQL instead.</li>
+        <li><strong>An admin panel</strong> for accounts, roles and server settings.</li>
+        <li><strong>A web dashboard.</strong> You decide whether terminals can be opened from the browser.</li>
+        <li><strong>Two-factor sign-in</strong> with any authenticator app.</li>
+        <li><strong>Team workspaces</strong> with roles, key rotation and an audit log.</li>
+      </ul>
+
+      <h2>Hosted or self-hosted?</h2>
+      <p>
+        Both are free and use the same server and the same encryption.
+        Pick <strong>sync.connexia.run</strong> if you want sync working in a minute.
+        Pick your own server if your data has to stay on your network, or if you'd rather not depend on ours.
+        You will be the one handling updates, HTTPS and <a href="/docs/self-hosting#server-expose">backups</a>.
+      </p>
+
+      <h2>Keep reading</h2>
+      <div class="lp-install">
+        <a href="/termius-alternative">
+          {{icon "list"}}
+          <span>
+            <b>Compared with Termius</b>
+            <small>Price, sync, protocols and teams</small>
+          </span>
+        </a>
+        <a href="/remote-desktop">
+          {{icon "monitor"}}
+          <span>
+            <b>RDP and VNC</b>
+            <small>Desktops next to your terminals</small>
+          </span>
+        </a>
+        <a href="/android">
+          {{icon "android"}}
+          <span>
+            <b>On Android</b>
+            <small>Terminals and desktops on a phone</small>
+          </span>
+        </a>
+        <a href="/docs/api">
+          {{icon "code"}}
+          <span>
+            <b>API and configuration</b>
+            <small>Endpoints and environment variables</small>
+          </span>
+        </a>
+      </div>
+    </article>
+  </div>
+
+  <section class="lp-end">
+    <div class="lp-container lp-faq">
+      <div class="lp-head lp-reveal"><h2>Questions, answered</h2></div>
+      <div class="lp-accs lp-reveal">
+          <details class="lp-acc" name="faq" open>
+            <summary>Does the app stop working if my server is down?</summary>
+            <p>No. Every device keeps its own copy, so you can still connect to your hosts. Changes sync once the server is back.</p>
+          </details>
+          <details class="lp-acc" name="faq">
+            <summary>Can it run on a Raspberry Pi?</summary>
+            <p>Yes. Build the Docker image on the Pi itself, because the ready-made Linux binary is for x64.</p>
+          </details>
+          <details class="lp-acc" name="faq">
+            <summary>Do I need an email server?</summary>
+            <p>Only to email verification codes to new accounts. Without one, codes are printed in the server log.</p>
+          </details>
+          <details class="lp-acc" name="faq">
+            <summary>Can I reset a forgotten password?</summary>
+            <p>Not without losing access to the synced data. The password is the encryption key, so even the admin can't recover it.</p>
+          </details>
+      </div>
+    </div>
+
+    {{template "cta"}}
+  </section>
+{{template "featureBottom" .}}
+{{end}}

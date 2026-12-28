@@ -1,0 +1,191 @@
+{{define "termius-alternative"}}
+{{template "featureTop" .}}
+  <section class="lp-hero lp-hero-short">
+    <div class="lp-container">
+      <h1>A free, open-source Termius alternative</h1>
+      <p class="lp-lead">
+        Connexia syncs your SSH hosts and keys between devices for free, opens RDP and VNC desktops too,
+        and lets you run the sync server yourself.
+      </p>
+      <div class="lp-ctas">
+        <a class="btn primary lg" href="/#downloads">Download Connexia</a>
+        <a class="btn ghost lg" href="https://github.com/Theyka/Connexia">View the source</a>
+      </div>
+    </div>
+  </section>
+
+  <div class="lp-container lp-page">
+    <article class="lp-prose">
+      <h2>Connexia and Termius side by side</h2>
+      <div class="lp-table-wrap">
+        <table class="lp-table">
+          <thead>
+            <tr>
+              <th scope="col">Feature</th>
+              <th scope="col" class="us">Connexia</th>
+              <th scope="col">Termius</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Price</td>
+              <td class="us"><span class="lp-yes">{{icon "check"}}Free, every feature</span></td>
+              <td>Free Starter plan. Pro is $10 a month, paid annually</td>
+            </tr>
+            <tr>
+              <td>Sync between devices</td>
+              <td class="us"><span class="lp-yes">{{icon "check"}}Free</span></td>
+              <td>Pro and higher plans</td>
+            </tr>
+            <tr>
+              <td>Sharing with a team</td>
+              <td class="us"><span class="lp-yes">{{icon "check"}}Free</span></td>
+              <td>Team plan, $20 per seat a month, paid annually</td>
+            </tr>
+            <tr>
+              <td>End-to-end encrypted sync</td>
+              <td class="us"><span class="lp-yes">{{icon "check"}}Yes</span></td>
+              <td>Yes</td>
+            </tr>
+            <tr>
+              <td>Your own sync server</td>
+              <td class="us"><span class="lp-yes">{{icon "check"}}Yes</span></td>
+              <td>Not listed</td>
+            </tr>
+            <tr>
+              <td>Source code</td>
+              <td class="us"><span class="lp-yes">{{icon "check"}}Open, AGPL-3.0</span></td>
+              <td>Proprietary</td>
+            </tr>
+            <tr>
+              <td>RDP and VNC</td>
+              <td class="us"><span class="lp-yes">{{icon "check"}}Built in</span></td>
+              <td>Not listed</td>
+            </tr>
+            <tr>
+              <td>SFTP and port forwarding</td>
+              <td class="us"><span class="lp-yes">{{icon "check"}}Built in</span></td>
+              <td>Yes, on the free plan too</td>
+            </tr>
+            <tr>
+              <td>Mosh</td>
+              <td class="us">No</td>
+              <td>Yes</td>
+            </tr>
+            <tr>
+              <td>iPhone and iPad app</td>
+              <td class="us">Not released yet</td>
+              <td>Yes</td>
+            </tr>
+            <tr>
+              <td>SAML SSO and SOC 2 report</td>
+              <td class="us">No</td>
+              <td>Yes, on company plans</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="lp-small">
+        Termius details come from its <a href="https://termius.com/pricing">pricing</a> and
+        <a href="https://termius.com/security">security</a> pages, checked on 28 December 2026.
+        "Not listed" means we found no mention of it there.
+        Connexia is not affiliated with Termius.
+      </p>
+
+      <h2>Where Connexia is different</h2>
+      <h3>Sync costs nothing</h3>
+      <p>
+        Hosts, groups, keys, snippets and tunnels sync between Windows, macOS, Linux and Android without a paid plan.
+        They are encrypted on your device first, so the server only stores ciphertext.
+      </p>
+      {{shot "hosts" "Hosts and groups in Connexia"}}
+      <h3>You can run the server</h3>
+      <p>
+        The sync server is open source too. Start it from one binary or a Docker container and point the app at it.
+        <a href="/self-hosted">See how self-hosting works</a>.
+      </p>
+      <h3>Terminals and desktops share one host list</h3>
+      <p>
+        SSH, Telnet, <a href="/remote-desktop">RDP and VNC</a> hosts live in the same groups and open in the same tabs.
+        SFTP, server metrics and port forwarding are included.
+      </p>
+      {{shot "terminal" "SSH terminal tabs in Connexia"}}
+      {{shot "sftp" "The SFTP file manager in Connexia"}}
+
+      <h2>When Termius is the better choice</h2>
+      <ul>
+        <li><strong>You work from an iPhone or iPad.</strong> Termius has an iOS app today. Ours isn't released yet.</li>
+        <li><strong>You rely on Mosh.</strong> Connexia doesn't support it.</li>
+        <li><strong>Your company needs SAML single sign-on, a SOC 2 report or a support contract.</strong> Connexia offers none of these.</li>
+      </ul>
+
+      <h2>Moving your hosts over</h2>
+      <p>There is no automatic import from Termius, so plan to add your hosts by hand. Groups make that quicker:</p>
+      <ol>
+        <li>Import your private keys under <strong>Keys</strong>. PEM and OpenSSH files both work.</li>
+        <li>Create a group for each environment and give it a username and key.</li>
+        <li>Add hosts to the group. They inherit its sign-in details, so a name and an address are enough.</li>
+        <li>Turn on <a href="/docs/sync">sync</a>, and your other devices get the same list.</li>
+      </ol>
+
+      <h2>Keep reading</h2>
+      <div class="lp-install">
+        <a href="/self-hosted">
+          {{icon "server"}}
+          <span>
+            <b>Self-hosted sync</b>
+            <small>Keep the encrypted data on your server</small>
+          </span>
+        </a>
+        <a href="/remote-desktop">
+          {{icon "monitor"}}
+          <span>
+            <b>RDP and VNC</b>
+            <small>Desktops next to your terminals</small>
+          </span>
+        </a>
+        <a href="/android">
+          {{icon "android"}}
+          <span>
+            <b>On Android</b>
+            <small>Terminals and desktops on a phone</small>
+          </span>
+        </a>
+        <a href="/docs/install">
+          {{icon "download"}}
+          <span>
+            <b>Install Connexia</b>
+            <small>Windows, macOS, Linux and Android</small>
+          </span>
+        </a>
+      </div>
+    </article>
+  </div>
+
+  <section class="lp-end">
+    <div class="lp-container lp-faq">
+      <div class="lp-head lp-reveal"><h2>Questions, answered</h2></div>
+      <div class="lp-accs lp-reveal">
+          <details class="lp-acc" name="faq" open>
+            <summary>Is Connexia really free?</summary>
+            <p>Yes. There are no paid plans, and the app and the sync server are open source under the AGPL-3.0 license.</p>
+          </details>
+          <details class="lp-acc" name="faq">
+            <summary>Do I need an account?</summary>
+            <p>No. Everything except sync and team workspaces works without one.</p>
+          </details>
+          <details class="lp-acc" name="faq">
+            <summary>Can I import my hosts from Termius?</summary>
+            <p>Not automatically. You can import your private keys as files, then add the hosts to groups that share the same sign-in details.</p>
+          </details>
+          <details class="lp-acc" name="faq">
+            <summary>Is the sync end-to-end encrypted?</summary>
+            <p>Yes. Your data is encrypted with AES-256-GCM on your device, using a key derived from your password. <a href="/docs/sync#encryption">Read the details</a></p>
+          </details>
+      </div>
+    </div>
+
+    {{template "cta"}}
+  </section>
+{{template "featureBottom" .}}
+{{end}}

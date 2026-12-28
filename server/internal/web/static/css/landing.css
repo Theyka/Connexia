@@ -189,6 +189,10 @@ html {
 .lp-hero > * {
   position: relative;
 }
+/* A hero without the app window: feature pages and the 404 page. */
+.lp-hero-short {
+  padding-bottom: 110px;
+}
 .lp-hero h1 {
   margin: 0 auto;
   max-width: 13em;
@@ -536,14 +540,14 @@ html {
   border-radius: 18px;
   background: var(--card);
 }
-.lp-keep h3 {
+.lp-keep-box h3 {
   font-size: 17px;
   letter-spacing: -0.02em;
 }
-.lp-keep dl {
+.lp-keep-box dl {
   margin: 12px 0 22px;
 }
-.lp-keep dl div {
+.lp-keep-box dl div {
   display: flex;
   justify-content: space-between;
   gap: 14px;
@@ -551,10 +555,10 @@ html {
   border-bottom: 1px solid var(--line);
   font-size: 14.5px;
 }
-.lp-keep dt {
+.lp-keep-box dt {
   color: var(--muted);
 }
-.lp-keep dd {
+.lp-keep-box dd {
   font-weight: 550;
   text-align: right;
 }
@@ -1344,10 +1348,12 @@ html {
   color: var(--muted);
   font-size: 15.5px;
 }
+.lp-card p a,
 .lp-acc p a {
   color: var(--accent-ink);
   font-weight: 550;
 }
+.lp-card p a:hover,
 .lp-acc p a:hover {
   text-decoration: underline;
 }
@@ -1778,7 +1784,7 @@ html {
 }
 .lp-foot-grid {
   display: grid;
-  grid-template-columns: 2fr 1fr 1fr 1fr;
+  grid-template-columns: 1.7fr 1fr 1fr 1fr 1fr;
   gap: 40px 32px;
 }
 .lp-footer .brand-mark {
@@ -1891,6 +1897,11 @@ html {
 
 .lp-docs-nav a:hover {
   color: var(--text);
+}
+
+.lp-docs-nav a[aria-current] {
+  color: var(--text);
+  font-weight: 600;
 }
 
 .lp-docs-nav a.on {
@@ -2271,7 +2282,138 @@ html {
   background: var(--accent-soft);
 }
 
+/* ---------- Feature pages ---------- */
+.lp-page {
+  padding-top: 88px;
+}
+.lp-page .lp-prose {
+  margin: 0 auto;
+}
+.lp-page .lp-prose > :first-child {
+  margin-top: 0;
+}
+.lp-page .lp-table-wrap {
+  margin-bottom: 14px;
+}
+.lp-page .lp-table {
+  font-size: 15.5px;
+}
+.lp-page .lp-table td:last-child {
+  color: var(--muted);
+}
+.lp-prose .lp-small {
+  font-size: 13.5px;
+  color: var(--faint);
+}
+.lp-prose .lp-keep-box h3 {
+  font-size: 17px;
+  letter-spacing: -0.02em;
+  margin-top: 0;
+}
+.lp-page .lp-doc-table table {
+  min-width: 0;
+}
+.lp-prose .lp-doc-lead + p,
+.lp-prose .lp-doc-lead + .lp-install {
+  margin-top: 26px;
+}
+.lp-prose .lp-keep-flow,
+.lp-prose .lp-rd {
+  margin: 0 0 28px;
+}
+.lp-figure {
+  margin: 28px 0;
+}
+.lp-figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+/* Phone screenshots sit side by side. */
+.lp-shots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 300px));
+  justify-content: center;
+  gap: 24px;
+}
+.lp-shots:empty {
+  display: none;
+}
+.lp-phones {
+  display: flex;
+  justify-content: center;
+  gap: 28px;
+  margin-top: 56px;
+}
+.lp-phone {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 280px;
+  height: 390px;
+  padding: 18px 14px;
+  border: 7px solid #26302c;
+  border-bottom: 0;
+  border-radius: 38px 38px 0 0;
+  background: var(--bg);
+  color: var(--text);
+  text-align: left;
+}
+.lp-phone-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 8px;
+  font-weight: 600;
+}
+.lp-phone .lp-term {
+  flex: 1;
+  margin: 0;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  font-size: 11.5px;
+}
+.lp-keys {
+  display: flex;
+  gap: 5px;
+}
+.lp-keys span {
+  flex: 1;
+  padding: 7px 0;
+  border-radius: 7px;
+  background: var(--panel2);
+  font-size: 11.5px;
+  text-align: center;
+}
+@media (max-width: 640px) {
+  .lp-page {
+    padding-top: 64px;
+  }
+  .lp-phone + .lp-phone {
+    display: none;
+  }
+}
+
 /* ---------- Page-specific tweaks ---------- */
+.lp-prose .lp-h2s {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 48px;
+  font-size: 23px;
+}
+.lp-h2s .ico {
+  width: 24px;
+  height: 24px;
+}
+.lp-prose .lp-next {
+  margin-top: 56px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
 .lp-doc-title {
   margin-top: 10px;
 }

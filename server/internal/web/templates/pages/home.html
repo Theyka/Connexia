@@ -3,18 +3,7 @@
 <html lang="en">
 <head>
   {{template "pageHead" .}}
-  <meta
-    name="description"
-    content="Connexia is a modern SSH client for Windows, macOS, Linux and Android. Organize hosts, open terminals, transfer files with SFTP, watch server metrics and sync everything, encrypted."
-  >
-  <meta property="og:type" content="website">
-  <meta property="og:title" content="Connexia — Manage Every Server From One Place">
-  <meta
-    property="og:description"
-    content="Modern SSH client with host groups, terminal tabs, SFTP, live server metrics, key management and end-to-end encrypted sync."
-  >
-  <meta property="og:site_name" content="Connexia">
-  <link rel="canonical" href="/">
+  {{template "seo" .}}
   {{template "landingHead" .}}
   <script type="application/ld+json">
     {
@@ -45,9 +34,9 @@
   <!-- ============ Hero ============ -->
   <section class="lp-hero">
     <div class="lp-container">
-      <h1>Manage every server from one place</h1>
+      <h1>One SSH client for every server</h1>
       <p class="lp-lead">
-        Connexia is an SSH client for Windows, macOS, Linux and Android.
+        Connexia is free and open source, for Windows, macOS, Linux and Android.
         Open terminals, move files and watch server health, with everything synced and end-to-end encrypted.
       </p>
       <div class="lp-ctas">
@@ -158,23 +147,7 @@
       </div>
 
       <div class="lp-keep lp-reveal">
-        <div class="lp-keep-flow">
-          <div class="lp-keep-box">
-            <h3>On your devices</h3>
-            <dl>
-              <div><dt>Host</dt><dd>db-primary</dd></div>
-              <div><dt>Address</dt><dd>admin@10.0.2.5</dd></div>
-              <div><dt>Key</dt><dd>deploy (ed25519)</dd></div>
-            </dl>
-            <div class="lp-keep-os">{{icon "windows" "ico-fill"}}{{icon "apple" "ico-fill"}}{{icon "linux" "ico-fill"}}{{icon "android" "ico-fill"}}</div>
-          </div>
-          <div class="lp-keep-lock" aria-hidden="true">{{icon "lock"}}</div>
-          <div class="lp-keep-box app-dark">
-            <h3>On the server</h3>
-            <p>q8ZJp0v3mT1cXh9k2NfQ7Rwe4LbVtY6uIa0sDgPzHq1XfAe8Kj3Lm5No7Pq9Rs2Tu4Vw6Xy8Za1Bc3De5Fg7Hi9Jk2Lm4No6Pq8Rs0Tu3Vw5Xy7Za9BcR4kWmE2pYcS8nLxG</p>
-            <small>AES-256-GCM</small>
-          </div>
-        </div>
+        {{template "keepFlow"}}
         <div class="lp-keep-zero">
           <b>0</b>
           <p>passwords or keys stored on the server in readable form</p>
@@ -260,18 +233,8 @@
 
         <article class="lp-card wide lp-reveal">
           <h3>Remote desktops too</h3>
-          <p>Open Windows machines over RDP and anything else over VNC, in tabs next to your terminals.</p>
-          <div class="lp-vis app-dark lp-rd">
-            <div class="lp-rd-tabs" role="tablist" aria-label="Example remote desktops">
-              <button type="button" role="tab" id="rd-tab-1" aria-controls="rd-1" aria-selected="true">{{icon "windows" "ico-fill"}}win-build<small>RDP</small></button>
-              <button type="button" role="tab" id="rd-tab-2" aria-controls="rd-2" aria-selected="false" tabindex="-1">{{icon "linux" "ico-fill"}}lab-pi<small>VNC</small></button>
-            </div>
-            <button class="lp-rd-play" id="rd-play" type="button" hidden>{{icon "pause" "is-pause"}}{{icon "play" "is-play"}}</button>
-            <div class="lp-rd-view">
-              <div role="tabpanel" id="rd-1" aria-labelledby="rd-tab-1" class="on"><img src="/assets/img/desktop-windows.svg" width="640" height="400" alt="A Windows desktop with File Explorer, PowerShell and the taskbar"></div>
-              <div role="tabpanel" id="rd-2" aria-labelledby="rd-tab-2"><img src="/assets/img/desktop-linux.svg" width="640" height="400" alt="A Linux desktop with a terminal, a system monitor and the dock"></div>
-            </div>
-          </div>
+          <p>Open Windows machines over RDP and anything else over VNC, in tabs next to your terminals. <a href="/remote-desktop">More about RDP and VNC</a></p>
+          {{template "desktopDemo"}}
         </article>
 
         <article class="lp-card lp-reveal">
@@ -345,7 +308,7 @@
           </details>
           <details class="lp-acc" name="sec">
             <summary>{{icon "server"}}Yours to host</summary>
-            <p>Run the sync server on your own hardware if you would rather keep everything in-house. <a href="/docs#self-host">Read the guide</a></p>
+            <p>Run the sync server on your own hardware if you would rather keep everything in-house. <a href="/self-hosted">How self-hosting works</a></p>
           </details>
         </div>
       </div>
@@ -422,6 +385,7 @@
           </tbody>
         </table>
       </div>
+      <p class="lp-note">Looking at a specific one? <a href="/termius-alternative">Compare Connexia with Termius</a></p>
     </div>
   </section>
 
@@ -455,7 +419,7 @@
             <li>{{icon "check"}}PostgreSQL or built-in SQLite</li>
             <li>{{icon "check"}}Admin panel included</li>
           </ul>
-          <a class="btn ghost lg block" href="/docs#self-host">Self-hosting guide</a>
+          <a class="btn ghost lg block" href="/self-hosted">About self-hosting</a>
         </div>
       </div>
       <p class="lp-note">The whole project is open source. <a href="https://github.com/Theyka/Connexia">See it on GitHub</a></p>
@@ -483,7 +447,7 @@
           <span class="lp-dl-you">Your device</span>
           {{icon "apple" "ico-fill"}}
           <h3>macOS</h3>
-          <p>Apple Silicon, DMG<br><a href="/docs#macos">First launch help</a></p>
+          <p>Apple Silicon, DMG<br><a href="/docs/install#macos">First launch help</a></p>
           <a class="btn ghost" href="https://github.com/Theyka/Connexia/releases/latest/download/connexia-macos-arm64.dmg">Download</a>
         </div>
         <div class="lp-dl-card lp-reveal" data-os="linux">
@@ -497,7 +461,7 @@
           <span class="lp-dl-you">Your device</span>
           {{icon "android" "ico-fill"}}
           <h3>Android</h3>
-          <p>APK for arm64, armv7 and x86_64</p>
+          <p>APK for arm64, armv7 and x86_64<br><a href="/android">What it does on a phone</a></p>
           <a class="btn ghost" href="https://github.com/Theyka/Connexia/releases/latest/download/app-release.apk">Download</a>
         </div>
         <div class="lp-dl-card lp-reveal" data-os="ios">
@@ -517,7 +481,7 @@
         <div class="lp-server-btns">
           <a class="btn ghost" href="https://github.com/Theyka/Connexia/releases/latest/download/connexia-server-linux-x64">{{icon "linux" "ico-fill"}}Linux x64</a>
           <a class="btn ghost" href="https://github.com/Theyka/Connexia/releases/latest/download/connexia-server-windows-x64.exe">{{icon "windows" "ico-fill"}}Windows x64</a>
-          <a class="btn ghost" href="/docs#self-host">{{icon "book"}}Setup guide</a>
+          <a class="btn ghost" href="/docs/self-hosting">{{icon "book"}}Setup guide</a>
         </div>
       </div>
     </div>
@@ -552,14 +516,7 @@
       </div>
     </div>
 
-    <div class="lp-cta lp-reveal">
-      <h2><span>Bring order</span> to your servers</h2>
-      <p class="lp-sub">Connect to your first host in under a minute.</p>
-      <div class="lp-ctas">
-        <a class="btn primary lg" href="/#downloads">Download Connexia</a>
-        <a class="btn ghost lg auth-out" href="/register">Create free account</a>
-      </div>
-    </div>
+    {{template "cta"}}
   </section>
 
 </main>

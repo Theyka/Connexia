@@ -1,7 +1,6 @@
+# Private pages carry a noindex tag. Don't block them here: a crawler that can't
+# open a page can't see its noindex.
 User-agent: *
-Disallow: /admin
-Disallow: /login
-Disallow: /register
-Disallow: /account
+Disallow:
 
-Sitemap: /sitemap.xml
+Sitemap: https://connexia.run/sitemap.xml

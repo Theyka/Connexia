@@ -1,0 +1,70 @@
+{{/* Shell and shared blocks of the feature pages. */}}
+{{define "featureTop"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+  {{template "pageHead" .}}
+  {{template "seo" .}}
+  {{template "landingHead" .}}
+</head>
+<body class="lp">
+{{template "header" .}}
+
+<main>
+{{end}}
+
+{{define "featureBottom"}}
+</main>
+
+{{template "footer" .}}
+<script src="/assets/js/site.js"></script>
+</body>
+</html>
+{{end}}
+
+{{/* Closing call to action, inside .lp-end. */}}
+{{define "cta"}}
+    <div class="lp-cta lp-reveal">
+      <h2><span>Bring order</span> to your servers</h2>
+      <p class="lp-sub">Connect to your first host in under a minute.</p>
+      <div class="lp-ctas">
+        <a class="btn primary lg" href="/#downloads">Download Connexia</a>
+        <a class="btn ghost lg auth-out" href="/register">Create free account</a>
+      </div>
+    </div>
+{{end}}
+
+{{/* What stays on the devices and what reaches the sync server. */}}
+{{define "keepFlow"}}
+        <div class="lp-keep-flow">
+          <div class="lp-keep-box">
+            <h3>On your devices</h3>
+            <dl>
+              <div><dt>Host</dt><dd>db-primary</dd></div>
+              <div><dt>Address</dt><dd>admin@10.0.2.5</dd></div>
+              <div><dt>Key</dt><dd>deploy (ed25519)</dd></div>
+            </dl>
+            <div class="lp-keep-os">{{icon "windows" "ico-fill"}}{{icon "apple" "ico-fill"}}{{icon "linux" "ico-fill"}}{{icon "android" "ico-fill"}}</div>
+          </div>
+          <div class="lp-keep-lock" aria-hidden="true">{{icon "lock"}}</div>
+          <div class="lp-keep-box app-dark">
+            <h3>On the server</h3>
+            <p>q8ZJp0v3mT1cXh9k2NfQ7Rwe4LbVtY6uIa0sDgPzHq1XfAe8Kj3Lm5No7Pq9Rs2Tu4Vw6Xy8Za1Bc3De5Fg7Hi9Jk2Lm4No6Pq8Rs0Tu3Vw5Xy7Za9BcR4kWmE2pYcS8nLxG</p>
+            <small>AES-256-GCM</small>
+          </div>
+        </div>
+{{end}}
+
+{{/* RDP and VNC sessions in tabs. Pages using it also load js/desktops.js. */}}
+{{define "desktopDemo"}}
+          <div class="lp-vis app-dark lp-rd">
+            <div class="lp-rd-tabs" role="tablist" aria-label="Example remote desktops">
+              <button type="button" role="tab" id="rd-tab-1" aria-controls="rd-1" aria-selected="true">{{icon "windows" "ico-fill"}}win-build<small>RDP</small></button>
+              <button type="button" role="tab" id="rd-tab-2" aria-controls="rd-2" aria-selected="false" tabindex="-1">{{icon "linux" "ico-fill"}}lab-pi<small>VNC</small></button>
+            </div>
+            <button class="lp-rd-play" id="rd-play" type="button" hidden>{{icon "pause" "is-pause"}}{{icon "play" "is-play"}}</button>
+            <div class="lp-rd-view">
+              <div role="tabpanel" id="rd-1" aria-labelledby="rd-tab-1" class="on"><img src="/assets/img/desktop-windows.svg" width="640" height="400" alt="A Windows desktop with File Explorer, PowerShell and the taskbar"></div>
+              <div role="tabpanel" id="rd-2" aria-labelledby="rd-tab-2"><img src="/assets/img/desktop-linux.svg" width="640" height="400" alt="A Linux desktop with a terminal, a system monitor and the dock"></div>
+            </div>
+          </div>
+{{end}}

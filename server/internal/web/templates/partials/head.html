@@ -9,6 +9,22 @@
 <title>{{.Title}}</title>
 {{end}}
 
+{{/* Search and social sharing tags for the public pages. */}}
+{{define "seo"}}
+<meta name="description" content="{{.Description}}">
+<link rel="canonical" href="{{.Canonical}}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Connexia">
+<meta property="og:title" content="{{.Title}}">
+<meta property="og:description" content="{{.Description}}">
+<meta property="og:url" content="{{.Canonical}}">
+<meta property="og:image" content="https://connexia.run/assets/img/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Connexia, a free and open-source SSH client">
+<meta name="twitter:card" content="summary_large_image">
+{{end}}
+
 {{/* Theme and base stylesheet for the auth, account and admin pages. */}}
 {{define "siteCSS"}}
 {{template "theme"}}

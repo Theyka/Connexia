@@ -1,0 +1,46 @@
+{{define "docs-sync"}}
+{{template "docsTop" .}}
+      <h1 class="lp-doc-title">Accounts and sync</h1>
+      <p class="lp-doc-lead">
+        One account keeps your hosts and keys the same on every device, encrypted before they are uploaded.
+      </p>
+
+      <p>
+        Sync keeps your hosts, groups, keys and snippets identical on every device.
+        It's zero-knowledge: everything is encrypted on your device before it's uploaded,
+        and the sync server only ever stores ciphertext.
+      </p>
+      <h2 id="set-up">Set up sync</h2>
+      <ol>
+        <li>Open <strong>Settings → Sync</strong> in the app.</li>
+        <li>
+          Keep the default server <code>https://sync.connexia.run</code>,
+          or choose <strong>Change server</strong> and enter the address of <a href="/docs/self-hosting">your own</a>.
+        </li>
+        <li>
+          Create an account and confirm your email with the 6-digit code,
+          then sign in with the same account on your other devices.
+        </li>
+      </ol>
+      <div class="lp-callout">
+        {{icon "lock"}}
+        <p>
+          Your password is the encryption key. The server can't reset it for you without losing access
+          to your synced data, so store it in a password manager.
+        </p>
+      </div>
+
+      <h2 id="encryption">How your data is protected</h2>
+      <ul>
+        <li>
+          The snapshot is encrypted with <strong>AES-256-GCM</strong> using a key derived from your password
+          with PBKDF2-SHA256 (100,000 iterations).
+        </li>
+        <li>The server stores only that ciphertext plus an <strong>scrypt</strong> hash used to verify sign-ins.</li>
+        <li>Optional <strong>TOTP two-factor authentication</strong> can be turned on for your account.</li>
+        <li>Sessions are bearer tokens valid for 30 days. Use HTTPS whenever the server is reachable from untrusted networks.</li>
+      </ul>
+
+      <p class="lp-next">Next: <a href="/docs/self-hosting">Self-hosting the sync server</a></p>
+{{template "docsBottom" .}}
+{{end}}

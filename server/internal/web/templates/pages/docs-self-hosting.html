@@ -1,0 +1,74 @@
+{{define "docs-self-hosting"}}
+{{template "docsTop" .}}
+      <h1 class="lp-doc-title">Self-hosting the sync server</h1>
+      <p class="lp-doc-lead">
+        Keep your encrypted sync data on your own hardware: a VPS, a Raspberry Pi or a homelab machine.
+      </p>
+
+      <p>
+        The sync server is a single Go program with the web dashboard and the admin panel built in.
+        Storage is pluggable: PostgreSQL when <code>DATABASE_URL</code> is set,
+        otherwise a built-in SQLite file in <code>DATA_DIR</code>.
+        All settings are listed under <a href="/docs/api#config">Configuration</a>.
+      </p>
+      <div class="lp-callout">
+        {{icon "info"}}
+        <p>
+          The <strong>first account</strong> created on a fresh server becomes the admin and is trusted immediately.
+          Open <code>/admin</code> right after starting the server to set it up.
+        </p>
+      </div>
+
+      <h2 class="lp-h2s" id="server-binary">Run the binary</h2>
+      <p>
+        Prebuilt binaries for Linux and Windows are attached to every release.
+        The server listens on port <code>8047</code> and keeps data in <code>./data</code>.
+      </p>
+      <div class="lp-pre">
+        <pre><code>curl -LO https://github.com/Theyka/Connexia/releases/latest/download/connexia-server-linux-x64
+chmod +x connexia-server-linux-x64
+PORT=8047 DATA_DIR=/var/lib/connexia ./connexia-server-linux-x64</code></pre>
+      </div>
+
+      <h2 class="lp-h2s" id="server-docker">Run with Docker</h2>
+      <p>
+        The repository includes a small multi-stage <code>Dockerfile</code> that runs as a non-root user
+        and exposes a health check on <code>/api/health</code>.
+      </p>
+      <div class="lp-pre">
+        <pre><code>git clone https://github.com/Theyka/Connexia.git
+cd Connexia
+docker build -t connexia-sync ./server
+docker run -d --name connexia-sync -p 8047:8047 \
+  -v connexia-data:/data \
+  -e SMTP_HOST=smtp.example.com -e SMTP_USER=... -e SMTP_PASS=... \
+  connexia-sync</code></pre>
+      </div>
+
+      <h2 class="lp-h2s" id="server-coolify">Deploy on Coolify</h2>
+      <ol>
+        <li>Create a new resource from the Connexia repository and choose the <strong>Dockerfile</strong> build pack with <code>server/Dockerfile</code>.</li>
+        <li>Expose container port <code>8047</code>.</li>
+        <li>Mount a volume at <code>/data</code>, or add a PostgreSQL resource and set <code>DATABASE_URL</code> (a PgBouncer URL works too).</li>
+        <li>Add your SMTP variables so verification emails are delivered.</li>
+        <li>Attach your domain; Coolify issues the Let's Encrypt certificate automatically.</li>
+      </ol>
+
+      <h2 class="lp-h2s" id="server-expose">HTTPS &amp; backups</h2>
+      <p>
+        On a local network you can point the app straight at <code>http://&lt;server-ip&gt;:8047</code>.
+        Over the internet, put the server behind a reverse proxy with TLS, for example Caddy:
+      </p>
+      <div class="lp-pre">
+        <pre><code>sync.example.com {
+    reverse_proxy 127.0.0.1:8047
+}</code></pre>
+      </div>
+      <p>
+        For backups, copy the <code>data</code> directory (SQLite runs in WAL mode, so include the
+        <code>-wal</code> and <code>-shm</code> files), or use <code>pg_dump</code> when running on PostgreSQL.
+      </p>
+
+      <p class="lp-next">Next: <a href="/docs/api">API and configuration</a></p>
+{{template "docsBottom" .}}
+{{end}}
