@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import '../../core/db/database.dart';
 import '../../core/host_protocol.dart';
 import '../../core/ssh/host_key_store.dart';
+import '../../core/ssh/sftp_transfer.dart';
 import '../../core/ssh/ssh_service.dart';
 import '../state/connection_helpers.dart';
 import '../../core/sync/team_providers.dart';
@@ -17,6 +18,7 @@ import '../state/providers.dart';
 import '../theme/app_colors.dart';
 import '../utils/clipboard.dart';
 import '../utils/context_menu.dart';
+import '../widgets/text_prompt_dialog.dart';
 
 class SftpScreen extends ConsumerStatefulWidget {
   const SftpScreen({super.key});
@@ -93,8 +95,15 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
   void dispose() {
     _hostSearchController.dispose();
     _leftHostSearchController.dispose();
-    _connectCancel?.complete();
-    _leftConnectCancel?.complete();
+    for (final cancel in [_connectCancel, _leftConnectCancel]) {
+      if (cancel != null && !cancel.isCompleted) cancel.complete();
+    }
+    for (final timer in _errorTimers.values) {
+      timer.cancel();
+    }
+    for (final task in _transfers) {
+      task.canceled = true;
+    }
     _client?.close();
     _leftClient?.close();
     super.dispose();
@@ -111,26 +120,42 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
 
     final db = ref.read(appDatabaseProvider);
     await db.updateHostLastConnected(host.id, DateTime.now());
+    if (!mounted) return;
 
     final previous = left ? _leftConnectCancel : _connectCancel;
     if (previous != null && !previous.isCompleted) previous.complete();
     final cancel = Completer<void>();
 
+    // Whether this attempt still owns the pane, i.e. the screen is open and no
+    // newer attempt has been started for it.
+    bool isCurrent() =>
+        mounted &&
+        identical(left ? _leftConnectCancel : _connectCancel, cancel);
+
+    // The pane is taken over by the new host, so the connection it was showing
+    // would no longer be reachable.
+    (left ? _leftClient : _client)?.close();
+
     setState(() {
       if (left) {
         _leftConnectCancel = cancel;
+        _leftClient = null;
+        _leftSftp = null;
         _leftConnecting = true;
         _leftConnectError = null;
         _leftHost = host;
         _leftShowPicker = false;
       } else {
         _connectCancel = cancel;
+        _client = null;
+        _sftp = null;
         _connecting = true;
         _connectError = null;
         _connectedHost = host;
       }
     });
 
+    SSHClient? client;
     try {
       var resolved = await resolveCredentials(ref, host);
       String? username = resolved?.username;
@@ -138,10 +163,10 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
       String? keyId = resolved?.keyId;
 
       if (username == null || username.isEmpty) {
-        if (!mounted) return;
+        if (!isCurrent() || !mounted) return;
         final result = await promptCredentials(context, ref, host);
         if (result == null) {
-          if (mounted) {
+          if (isCurrent()) {
             setState(() {
               if (left) {
                 _leftConnecting = false;
@@ -157,11 +182,13 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
         password = result.password;
       }
 
+      if (!isCurrent()) return;
       final keyMaterial = await resolveKeyMaterial(ref, keyId);
+      if (!isCurrent()) return;
       final store = ref.read(hostKeyStoreProvider);
       final ssh = ref.read(sshServiceProvider);
 
-      final client = await ssh.connectClient(
+      client = await ssh.connectClient(
         host: host.address,
         port: host.port,
         username: username,
@@ -172,7 +199,10 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
             _verifyHostKey(store, host, type, fingerprint),
         cancel: cancel,
       );
-      if (!mounted) return;
+      if (!isCurrent() || cancel.isCompleted) {
+        client.close();
+        return;
+      }
 
       unawaited(
         ref
@@ -181,7 +211,15 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
       );
 
       final sftp = await client.sftp();
-      if (!mounted) {
+      // dartssh2 leaves pending requests waiting forever when the connection
+      // drops; closing the SFTP client fails them instead.
+      unawaited(
+        client.done
+            .then((_) {}, onError: (_) {})
+            .then((_) => sftp.close())
+            .catchError((_) {}),
+      );
+      if (!isCurrent() || cancel.isCompleted) {
         client.close();
         return;
       }
@@ -209,7 +247,7 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
         await _listRemote();
       }
     } on SshConnectCancelled {
-      if (!mounted) return;
+      if (!isCurrent()) return;
       setState(() {
         if (left) {
           _leftConnecting = false;
@@ -220,7 +258,8 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
         }
       });
     } catch (e) {
-      if (!mounted) return;
+      client?.close();
+      if (!isCurrent() || cancel.isCompleted) return;
       setState(() {
         if (left) {
           _leftConnecting = false;
@@ -251,6 +290,7 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
       if (mounted) _showError(e.toString());
       return false;
     }
+    if (!mounted) return false;
     final autoAccept = ref
         .read(settingsControllerProvider)
         .settings
@@ -308,9 +348,8 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
       _remotePath = '.';
       _remoteItems = [];
       _remoteError = null;
-      for (final task in List.of(_transfers)) {
+      for (final task in _transfers) {
         task.canceled = true;
-        task.cancel?.call();
       }
       _transfers.clear();
       for (final t in _errorTimers.values) {
@@ -400,6 +439,7 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
   }
 
   Future<void> _listLocal() async {
+    if (!mounted) return;
     setState(() {
       _localLoading = true;
       _localError = null;
@@ -450,6 +490,7 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
     if (name == null || name.isEmpty) return;
     try {
       await Directory(p.join(_localPath, name)).create();
+      if (!mounted) return;
       setState(() {
         _localItems.add(Directory(p.join(_localPath, name)));
         _sortLocalItems(_localItems);
@@ -465,6 +506,7 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
     if (name == null || name.isEmpty || name == current) return;
     try {
       await entity.rename(p.join(_localPath, name));
+      if (!mounted) return;
       final replaced = entity is Directory
           ? Directory(p.join(_localPath, name)) as FileSystemEntity
           : File(p.join(_localPath, name));
@@ -512,6 +554,7 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
       } else {
         await entity.delete();
       }
+      if (!mounted) return;
       setState(() {
         _localItems.removeWhere((e) => e.path == entity.path);
       });
@@ -523,6 +566,7 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
   Future<void> _listRemote() async {
     final sftp = _sftp;
     if (sftp == null) return;
+    if (!mounted) return;
     setState(() {
       _remoteLoading = true;
       _remoteError = null;
@@ -587,34 +631,38 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
       total: _fileSize(entity) ?? 0,
     );
 
+    SftpFile? remote;
     try {
-      final remote = await sftp.open(
+      final file = remote = await sftp.open(
         _remoteTarget(name),
         mode:
             SftpFileOpenMode.create |
             SftpFileOpenMode.write |
             SftpFileOpenMode.truncate,
       );
-      if (task.canceled) {
-        await remote.close();
-        return;
-      }
-      final uploader = remote.write(
-        entity.openRead().cast(),
+      await writeSftpStream(
+        source: entity.openRead(),
+        write: (data, offset) => file.writeBytes(data, offset: offset),
+        isCancelled: () => task.canceled,
         onProgress: (bytes) => _updateTransfer(task, bytes),
       );
-      task.cancel = () async {
-        await uploader.abort();
-        await remote.close();
-      };
-      await uploader.done;
-      if (!remote.isClosed) await remote.close();
+      // Some servers only report a full disk when the file is closed.
+      await file.close();
       if (task.canceled) return;
       await _listRemote();
     } catch (e) {
       if (!task.canceled) _showError('Upload "$name" failed: $e');
     } finally {
       _endTransfer(task);
+      await _closeQuietly(remote);
+    }
+  }
+
+  Future<void> _closeQuietly(SftpFile? file) async {
+    try {
+      await file?.close();
+    } catch (_) {
+      // The connection is gone, and the handle with it.
     }
   }
 
@@ -629,49 +677,40 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
       total: item.attr.size ?? 0,
     );
 
+    SftpFile? remote;
+    IOSink? sink;
     try {
-      final remote = await sftp.open(
+      remote = await sftp.open(
         _remoteTarget(name),
         mode: SftpFileOpenMode.read,
       );
-      if (task.canceled) {
-        await remote.close();
-        return;
-      }
-      final sink = File(destPath).openWrite();
-      final completer = Completer<void>();
-      final sub = remote
-          .read(onProgress: (bytes) => _updateTransfer(task, bytes))
-          .listen(
-            sink.add,
-            onDone: () {
-              if (!completer.isCompleted) completer.complete();
-            },
-            onError: (e) {
-              if (!completer.isCompleted) completer.completeError(e);
-            },
-            cancelOnError: true,
-          );
-      task.cancel = () async {
-        await sub.cancel();
-        await sink.close();
-        if (!remote.isClosed) await remote.close();
-        try {
-          if (await File(destPath).exists()) {
-            await File(destPath).delete();
-          }
-        } catch (_) {}
-        if (!completer.isCompleted) completer.complete();
-      };
-      await completer.future;
       if (task.canceled) return;
+      sink = File(destPath).openWrite();
+      await sink.addStream(
+        remote
+            .read(onProgress: (bytes) => _updateTransfer(task, bytes))
+            .takeWhile((_) => !task.canceled),
+      );
       await sink.close();
-      await remote.close();
+      if (task.canceled) return;
       await _listLocal();
     } catch (e) {
       if (!task.canceled) _showError('Download "$name" failed: $e');
     } finally {
       _endTransfer(task);
+      await _closeQuietly(remote);
+      if (sink != null) {
+        try {
+          await sink.close();
+        } catch (_) {
+          // Already reported above.
+        }
+        if (task.canceled) {
+          try {
+            await File(destPath).delete();
+          } catch (_) {}
+        }
+      }
     }
   }
 
@@ -682,6 +721,7 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
     if (name == null || name.isEmpty) return;
     try {
       await sftp.mkdir(_remoteTarget(name));
+      if (!mounted) return;
       setState(() {
         _remoteItems.add(
           SftpName(
@@ -708,6 +748,7 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
     if (name == null || name.isEmpty || name == item.filename) return;
     try {
       await sftp.rename(_remoteTarget(item.filename), _remoteTarget(name));
+      if (!mounted) return;
       setState(() {
         final idx = _remoteItems.indexWhere((i) => i.filename == item.filename);
         if (idx >= 0) {
@@ -727,35 +768,7 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
   Future<void> _chmod(SftpName item) async {
     final sftp = _sftp;
     if (sftp == null) return;
-    final mode = item.attr.mode;
-    final current = mode != null ? mode.value.toRadixString(8) : '644';
-    final controller = TextEditingController(text: current);
-
-    final result = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Permissions for "${item.filename}"'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Mode (octal, e.g. 644 or 755)',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(controller.text),
-            child: const Text('Apply'),
-          ),
-        ],
-      ),
-    );
+    final result = await _promptMode(item);
     if (result == null) return;
 
     final value = int.tryParse(result.trim(), radix: 8);
@@ -808,6 +821,7 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
       } else {
         await sftp.remove(target);
       }
+      if (!mounted) return;
       setState(() {
         _remoteItems.removeWhere((i) => i.filename == item.filename);
       });
@@ -835,6 +849,7 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
   Future<void> _listLeftRemote() async {
     final sftp = _leftSftp;
     if (sftp == null) return;
+    if (!mounted) return;
     setState(() {
       _leftRemoteLoading = true;
       _leftRemoteError = null;
@@ -986,6 +1001,7 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
     if (name == null || name.isEmpty) return;
     try {
       await sftp.mkdir(_leftRemoteTarget(name));
+      if (!mounted) return;
       setState(() {
         _leftRemoteItems.add(
           SftpName(
@@ -1015,6 +1031,7 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
         _leftRemoteTarget(item.filename),
         _leftRemoteTarget(name),
       );
+      if (!mounted) return;
       setState(() {
         final idx = _leftRemoteItems.indexWhere(
           (i) => i.filename == item.filename,
@@ -1036,35 +1053,7 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
   Future<void> _chmodLeft(SftpName item) async {
     final sftp = _leftSftp;
     if (sftp == null) return;
-    final mode = item.attr.mode;
-    final current = mode != null ? mode.value.toRadixString(8) : '644';
-    final controller = TextEditingController(text: current);
-
-    final result = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Permissions for "${item.filename}"'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Mode (octal, e.g. 644 or 755)',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(controller.text),
-            child: const Text('Apply'),
-          ),
-        ],
-      ),
-    );
+    final result = await _promptMode(item);
     if (result == null) return;
 
     final value = int.tryParse(result.trim(), radix: 8);
@@ -1116,6 +1105,7 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
       } else {
         await sftp.remove(target);
       }
+      if (!mounted) return;
       setState(() {
         _leftRemoteItems.removeWhere((i) => i.filename == item.filename);
       });
@@ -1160,6 +1150,7 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
 
   Future<void> _uploadDropped(List<DropItem> files) async {
     for (final file in files) {
+      if (!mounted) return;
       final source = File(file.path);
       try {
         if (!await source.exists()) continue;
@@ -1224,10 +1215,6 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
             SftpFileOpenMode.write |
             SftpFileOpenMode.truncate,
       );
-      task.cancel = () async {
-        await dstFile?.close();
-        await srcFile?.close();
-      };
       var writeOffset = 0;
       await for (final chunk in srcFile.read(
         onProgress: (bytes) => _updateTransfer(task, bytes),
@@ -1245,12 +1232,8 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
       if (!task.canceled) _showError('Transfer "$name" failed: $e');
     } finally {
       _endTransfer(task);
-      try {
-        await dstFile?.close();
-      } catch (_) {}
-      try {
-        await srcFile?.close();
-      } catch (_) {}
+      await _closeQuietly(dstFile);
+      await _closeQuietly(srcFile);
     }
   }
 
@@ -2684,30 +2667,25 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
     String label, {
     String? initial,
   }) async {
-    final controller = TextEditingController(text: initial ?? '');
-    return showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: InputDecoration(
-            labelText: label,
-            border: const OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-            child: const Text('OK'),
-          ),
-        ],
-      ),
+    if (!mounted) return null;
+    final text = await showTextPrompt(
+      context,
+      title: title,
+      label: label,
+      initial: initial ?? '',
+    );
+    return text?.trim();
+  }
+
+  Future<String?> _promptMode(SftpName item) {
+    final mode = item.attr.mode;
+    return showTextPrompt(
+      context,
+      title: 'Permissions for "${item.filename}"',
+      label: 'Mode (octal, e.g. 644 or 755)',
+      initial: mode != null ? mode.value.toRadixString(8) : '644',
+      confirmLabel: 'Apply',
+      keyboardType: TextInputType.number,
     );
   }
 
@@ -2803,7 +2781,11 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
 
   _TransferTask _beginTransfer(String name, String message, {int total = 0}) {
     final task = _TransferTask(name: name, message: message, total: total);
-    setState(() => _transfers.add(task));
+    if (mounted) {
+      setState(() => _transfers.add(task));
+    } else {
+      task.canceled = true;
+    }
     return task;
   }
 
@@ -2829,9 +2811,9 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
   }
 
   void _cancelTransfer(_TransferTask task) {
-    if (task.canceled) return;
+    // The transfer notices at its next chunk and cleans up after itself.
     task.canceled = true;
-    task.cancel?.call();
+    _endTransfer(task);
   }
 
   Future<void> _showRowContextMenu(
@@ -3042,7 +3024,6 @@ class _TransferTask {
   int total = 0;
   double progress = 0;
   bool canceled = false;
-  Future<void> Function()? cancel;
 
   bool get indeterminate => total <= 0 || progress <= 0;
 }
