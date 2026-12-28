@@ -11,6 +11,7 @@ import '../theme/app_colors.dart';
 import '../widgets/multi_select_bar.dart';
 import '../widgets/new_output_dot.dart';
 import '../widgets/sidebar.dart';
+import '../widgets/text_prompt_dialog.dart';
 import '../widgets/window_title_bar.dart';
 import 'active_connections_screen.dart';
 import 'hosts_screen.dart';
@@ -58,7 +59,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
             ],
           ),
-          if (isDesktop)
+          // NSWindow resizes from its edges natively, and window_manager does not
+          // implement startResizing() on macOS.
+          if (Platform.isWindows || Platform.isLinux)
             const Positioned(
               top: 0,
               left: 0,
@@ -379,28 +382,12 @@ class _MobileRemoteChip extends StatelessWidget {
   }
 
   Future<void> _promptRename(BuildContext context) async {
-    final controller = TextEditingController(text: session.title);
-    final result = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Rename session'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'Label'),
-          onSubmitted: (value) => Navigator.of(context).pop(value),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(controller.text),
-            child: const Text('Rename'),
-          ),
-        ],
-      ),
+    final result = await showTextPrompt(
+      context,
+      title: 'Rename session',
+      label: 'Label',
+      initial: session.title,
+      confirmLabel: 'Rename',
     );
     if (result != null) onRename(result);
   }
@@ -553,28 +540,12 @@ class _MobileSessionChip extends StatelessWidget {
   }
 
   Future<void> _promptRename(BuildContext context) async {
-    final controller = TextEditingController(text: label);
-    final result = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Rename session'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'Label'),
-          onSubmitted: (value) => Navigator.of(context).pop(value),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(controller.text),
-            child: const Text('Rename'),
-          ),
-        ],
-      ),
+    final result = await showTextPrompt(
+      context,
+      title: 'Rename session',
+      label: 'Label',
+      initial: label,
+      confirmLabel: 'Rename',
     );
     if (result != null) onRename(result);
   }
