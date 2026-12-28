@@ -23,3 +23,8 @@ final scopedSnippetsProvider = StreamProvider<List<Snippet>>((ref) {
   final ws = ref.watch(activeWorkspaceIdProvider);
   return ref.watch(appDatabaseProvider).watchSnippetsInScope(ws);
 });
+
+final scopedTunnelsProvider = StreamProvider<List<Tunnel>>((ref) {
+  final ws = ref.watch(activeWorkspaceIdProvider);
+  return ref.watch(appDatabaseProvider).watchTunnelsInScope(ws);
+});
