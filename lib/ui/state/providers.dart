@@ -263,6 +263,9 @@ final hostKeyStoreProvider = Provider<HostKeyStore>(
 
 final sshServiceProvider = Provider<SshService>((ref) => SshService());
 
+// `ChangeNotifierProvider` disposes the notifier it returns, so the providers
+// below must not register `ref.onDispose(notifier.dispose)` themselves.
+
 final metricsControllerProvider = ChangeNotifierProvider<MetricsController>((
   ref,
 ) {
@@ -273,7 +276,6 @@ final metricsControllerProvider = ChangeNotifierProvider<MetricsController>((
     ssh: ref.watch(sshServiceProvider),
     onChanged: () => ref.notifyListeners(),
   );
-  ref.onDispose(controller.dispose);
   return controller;
 });
 
@@ -290,6 +292,15 @@ final sessionManagerProvider = ChangeNotifierProvider<SessionManager>((ref) {
     manager.scrollbackLines = next.settings.scrollback;
   });
 
+  // Keep a tiled terminal in the workspace when it is reconnected.
+  manager.onSessionReplaced = (oldId, newId) {
+    final ids = ref.read(workspaceSessionIdsProvider);
+    if (!ids.contains(oldId)) return;
+    ref.read(workspaceSessionIdsProvider.notifier).state = [
+      for (final id in ids) id == oldId ? newId : id,
+    ];
+  };
+
   void syncVisible() {
     manager.updateVisibleSessions(
       terminalsVisible: ref.read(appSectionProvider) == AppSection.terminals,
@@ -305,7 +316,6 @@ final sessionManagerProvider = ChangeNotifierProvider<SessionManager>((ref) {
   );
   ref.listen(workspaceOpenProvider, (_, _) => syncVisible());
   ref.listen(workspaceSessionIdsProvider, (_, _) => syncVisible());
-  ref.onDispose(manager.dispose);
 
   ref.watch(appDatabaseProvider).endStaleSessionLogs();
   return manager;
@@ -315,7 +325,6 @@ final remoteManagerProvider = ChangeNotifierProvider<RemoteSessionManager>((
   ref,
 ) {
   final manager = RemoteSessionManager();
-  ref.onDispose(manager.dispose);
   return manager;
 });
 
@@ -326,7 +335,6 @@ final tunnelManagerProvider = ChangeNotifierProvider<TunnelManager>((ref) {
     ssh: ref.watch(sshServiceProvider),
     hostKeyStore: ref.watch(hostKeyStoreProvider),
   );
-  ref.onDispose(manager.dispose);
   return manager;
 });
 
