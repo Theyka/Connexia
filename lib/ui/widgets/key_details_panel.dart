@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/db/database.dart';
+import '../../core/sync/team_controller.dart';
 import '../state/key_utils.dart';
 import '../state/providers.dart';
 import '../theme/app_colors.dart';
@@ -234,6 +235,9 @@ class _KeyFormPanelState extends ConsumerState<KeyFormPanel> {
     await db.upsertIdentity(
       IdentitiesCompanion(
         id: drift.Value(id),
+        workspaceId: widget.identity != null
+            ? const drift.Value.absent()
+            : drift.Value(ref.read(activeWorkspaceIdProvider)),
         name: drift.Value(
           _label.text.trim().isEmpty ? 'SSH key' : _label.text.trim(),
         ),
@@ -567,6 +571,7 @@ class _KeyGeneratePanelState extends ConsumerState<KeyGeneratePanel> {
       await db.upsertIdentity(
         IdentitiesCompanion.insert(
           id: id,
+          workspaceId: drift.Value(ref.read(activeWorkspaceIdProvider)),
           name: _labelController.text.trim().isEmpty
               ? '${_type.label} key'
               : _labelController.text.trim(),
