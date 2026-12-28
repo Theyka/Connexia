@@ -49,17 +49,29 @@ class Vault {
     await _storage.write(_masterKeyKey, base64Key);
   }
 
-  Future<String> encrypt(String plaintext) async {
-    final key = SecretKey(await _ensureMasterKey());
+  Future<String> encrypt(String plaintext) async =>
+      encryptWith(await _ensureMasterKey(), plaintext);
+
+  Future<String> decrypt(String ciphertext) async =>
+      decryptWith(await _ensureMasterKey(), ciphertext);
+
+  /// Encrypts with an explicit [masterKey] instead of the vault's own.
+  static Future<String> encryptWith(
+    List<int> masterKey,
+    String plaintext,
+  ) async {
     final secretBox = await AesGcm.with256bits().encrypt(
       utf8.encode(plaintext),
-      secretKey: key,
+      secretKey: SecretKey(masterKey),
     );
     return base64Encode(secretBox.concatenation());
   }
 
-  Future<String> decrypt(String ciphertext) async {
-    final key = SecretKey(await _ensureMasterKey());
+  /// Decrypts with an explicit [masterKey] instead of the vault's own.
+  static Future<String> decryptWith(
+    List<int> masterKey,
+    String ciphertext,
+  ) async {
     final secretBox = SecretBox.fromConcatenation(
       base64Decode(ciphertext),
       nonceLength: AesGcm.defaultNonceLength,
@@ -67,7 +79,7 @@ class Vault {
     );
     final clearText = await AesGcm.with256bits().decrypt(
       secretBox,
-      secretKey: key,
+      secretKey: SecretKey(masterKey),
     );
     return utf8.decode(clearText);
   }
