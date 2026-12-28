@@ -1,12 +1,10 @@
 import 'dart:async';
 
-import 'package:drift/drift.dart' as drift;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-import 'package:uuid/uuid.dart';
 
 import '../../core/db/database.dart';
 import '../../core/debug_log.dart';
@@ -22,6 +20,8 @@ import '../widgets/list_tiles.dart';
 import '../widgets/multi_select_bar.dart';
 
 enum _DeleteGroupChoice { keepHosts, withHosts }
+
+enum _DuplicateGroupChoice { groupOnly, withHosts }
 
 class _EditorState {
   final bool creating;
@@ -398,6 +398,7 @@ class _HostsScreenState extends ConsumerState<HostsScreen> {
     if (searching && openGroup == null) {
       return _searchGroupedResults(
         filtered: filtered,
+        filteredGroups: filteredGroups,
         groups: groups,
         allHosts: hosts,
       );
@@ -488,15 +489,17 @@ class _HostsScreenState extends ConsumerState<HostsScreen> {
 
   Widget _searchGroupedResults({
     required List<Host> filtered,
+    required List<Group> filteredGroups,
     required List<Group> groups,
     required List<Host> allHosts,
   }) {
     final slivers = <Widget>[];
 
-    final matchedGroupIds = filtered
-        .map((h) => h.groupId)
-        .whereType<String>()
-        .toSet();
+    // Groups that match by name, plus those containing a matching host.
+    final matchedGroupIds = {
+      for (final group in filteredGroups) group.id,
+      for (final host in filtered) ?host.groupId,
+    };
     final matchedGroups = [
       for (final group in groups)
         if (matchedGroupIds.contains(group.id)) group,
@@ -552,11 +555,30 @@ class _HostsScreenState extends ConsumerState<HostsScreen> {
             onConnectSelection: _connectSelection,
             onDeleteSelection: _deleteSelection,
             onOpen: () => setState(() {
+              // The search also filters the opened group. If it only matched
+              // the group's name, the group would look empty.
+              if (_query.isNotEmpty &&
+                  !_filterHosts(hosts).any((h) => h.groupId == group.id)) {
+                _searchController.clear();
+                _query = '';
+              }
               _openGroupId = group.id;
               _selectedId = null;
               _multiSelected.clear();
             }),
             onEdit: () => showGroupEditor(ref, group: group),
+            onDuplicate: () async {
+              final choice = count == 0
+                  ? _DuplicateGroupChoice.groupOnly
+                  : await _confirmDuplicateGroup(context, group, count);
+              if (choice == null || !mounted) return;
+              await ref
+                  .read(appDatabaseProvider)
+                  .duplicateGroup(
+                    group,
+                    withHosts: choice == _DuplicateGroupChoice.withHosts,
+                  );
+            },
             onDelete: () async {
               final choice = await _confirmDeleteGroup(context, group);
               if (choice == null || !mounted) return;
@@ -571,6 +593,43 @@ class _HostsScreenState extends ConsumerState<HostsScreen> {
             },
           );
         }, childCount: groups.length),
+      ),
+    );
+  }
+
+  Future<_DuplicateGroupChoice?> _confirmDuplicateGroup(
+    BuildContext context,
+    Group group,
+    int hostCount,
+  ) {
+    const buttonText = TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600);
+    return showDialog<_DuplicateGroupChoice>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Duplicate group?'),
+        content: Text(
+          'Also copy the ${hostCount == 1 ? 'host' : '$hostCount hosts'} '
+          'inside "${group.name}"? Saved credentials are copied too.',
+        ),
+        actions: [
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(textStyle: buttonText),
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(textStyle: buttonText),
+            onPressed: () =>
+                Navigator.of(context).pop(_DuplicateGroupChoice.groupOnly),
+            child: const Text('Group only'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(textStyle: buttonText),
+            onPressed: () =>
+                Navigator.of(context).pop(_DuplicateGroupChoice.withHosts),
+            child: const Text('Group with hosts'),
+          ),
+        ],
       ),
     );
   }
@@ -1151,6 +1210,7 @@ class _GroupCard extends ConsumerStatefulWidget {
   final VoidCallback onDeleteSelection;
   final VoidCallback onOpen;
   final VoidCallback onEdit;
+  final VoidCallback onDuplicate;
   final VoidCallback onDelete;
 
   const _GroupCard({
@@ -1166,6 +1226,7 @@ class _GroupCard extends ConsumerStatefulWidget {
     required this.onDeleteSelection,
     required this.onOpen,
     required this.onEdit,
+    required this.onDuplicate,
     required this.onDelete,
   });
 
@@ -1317,6 +1378,13 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
             child: _MenuItemRow(icon: Icons.edit_outlined, label: 'Rename'),
           ),
           const PopupMenuItem(
+            value: 'duplicate',
+            child: _MenuItemRow(
+              icon: Icons.content_copy_outlined,
+              label: 'Duplicate',
+            ),
+          ),
+          const PopupMenuItem(
             value: 'delete',
             child: _MenuItemRow(
               icon: Icons.delete_outline,
@@ -1339,6 +1407,8 @@ class _GroupCardState extends ConsumerState<_GroupCard> {
         widget.onOpen();
       case 'rename':
         widget.onEdit();
+      case 'duplicate':
+        widget.onDuplicate();
       case 'delete':
         widget.onDelete();
     }
@@ -1576,28 +1646,7 @@ class _HostCardState extends ConsumerState<_HostCard> {
           hostId: host.id,
         );
       case 'duplicate':
-        await ref
-            .read(appDatabaseProvider)
-            .upsertHost(
-              HostsCompanion.insert(
-                id: const Uuid().v4(),
-                name: '${host.name} (copy)',
-                address: host.address,
-                username: host.username,
-                port: drift.Value(host.port),
-                authType: drift.Value(host.authType),
-                keyId: drift.Value(host.keyId),
-                encryptedPassword: drift.Value(host.encryptedPassword),
-                groupId: drift.Value(host.groupId),
-                tags: drift.Value(host.tags),
-                color: drift.Value(host.color),
-                notes: drift.Value(host.notes),
-                favorite: drift.Value(false),
-                os: drift.Value(host.os),
-                protocol: drift.Value(host.protocol),
-                domain: drift.Value(host.domain),
-              ),
-            );
+        await ref.read(appDatabaseProvider).duplicateHost(host);
       case 'delete':
         await _confirmDelete(context, ref);
     }
