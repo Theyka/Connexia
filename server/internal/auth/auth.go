@@ -259,31 +259,44 @@ func HandleLogin2FA(w http.ResponseWriter, r *http.Request) {
 	httpx.SendJSON(w, 200, map[string]any{"token": token, "userId": state.AccountIDOf(account)})
 }
 
-func HandleAccount(w http.ResponseWriter, account *model.User) {
-	verified := account.EmailVerified == nil || *account.EmailVerified
+func HandleAccount(w http.ResponseWriter, account state.UserInfo, userId string) {
 	webSSH, _ := state.WebSSH()
 	httpx.SendJSON(w, 200, map[string]any{
 		"webSSH":        webSSH,
 		"email":         account.Email,
-		"userId":        state.AccountIDOf(account),
+		"userId":        userId,
 		"isAdmin":       account.IsAdmin,
-		"emailVerified": verified,
-		"totpEnabled":   account.TotpSecret != "",
+		"emailVerified": account.EmailVerified,
+		"totpEnabled":   account.TotpEnabled,
 	})
 }
 
-func HandleEnable2FA(w http.ResponseWriter, account *model.User) {
+func HandleEnable2FA(w http.ResponseWriter, userId string) {
 	secret := cryptoutil.NewTotpSecret()
+	state.St.Mu.Lock()
+	defer state.St.Mu.Unlock()
+	account := state.St.Users[userId]
+	if account == nil {
+		httpx.SendError(w, 401, "unknown account")
+		return
+	}
 	account.TotpPending = &model.TotpPending{Secret: secret, CreatedAt: cryptoutil.NowISO()}
 	state.PersistUser(account)
 	httpx.SendJSON(w, 200, map[string]any{"secret": secret, "otpauthUrl": cryptoutil.OtpauthURL(account.Email, secret)})
 }
 
-func HandleConfirm2FA(w http.ResponseWriter, account *model.User, r *http.Request) {
+func HandleConfirm2FA(w http.ResponseWriter, r *http.Request, userId string) {
 	var body struct {
 		Code string `json:"code"`
 	}
 	if !httpx.ReadJSON(w, r, &body) {
+		return
+	}
+	state.St.Mu.Lock()
+	defer state.St.Mu.Unlock()
+	account := state.St.Users[userId]
+	if account == nil {
+		httpx.SendError(w, 401, "unknown account")
 		return
 	}
 	if account.TotpPending == nil {
@@ -301,11 +314,18 @@ func HandleConfirm2FA(w http.ResponseWriter, account *model.User, r *http.Reques
 	httpx.SendJSON(w, 200, map[string]any{"enabled": true})
 }
 
-func HandleDisable2FA(w http.ResponseWriter, account *model.User, r *http.Request) {
+func HandleDisable2FA(w http.ResponseWriter, r *http.Request, userId string) {
 	var body struct {
 		Code string `json:"code"`
 	}
 	if !httpx.ReadJSON(w, r, &body) {
+		return
+	}
+	state.St.Mu.Lock()
+	defer state.St.Mu.Unlock()
+	account := state.St.Users[userId]
+	if account == nil {
+		httpx.SendError(w, 401, "unknown account")
 		return
 	}
 	if account.TotpSecret == "" {
