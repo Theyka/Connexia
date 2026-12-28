@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:connexia/core/crypto/secret_storage.dart';
 import 'package:connexia/core/crypto/vault.dart';
 import 'package:connexia/core/db/database.dart';
@@ -27,6 +29,7 @@ class _FakeSshService extends SshService {
     onVerifyHostKey,
     int terminalWidth = 80,
     int terminalHeight = 24,
+    Completer<void>? cancel,
   }) async {
     final accepted = await onVerifyHostKey('ssh-ed25519', _newFingerprint);
     if (!accepted) {
@@ -196,4 +199,20 @@ void main() {
       isTrue,
     );
   });
+
+  test(
+    'closing a tab while its host key is verified ends the attempt',
+    () async {
+      manager.maxConcurrentConnects = 1;
+      final first = connect();
+      await _waitFor(() => first.status == SessionStatus.verifyingHostKey);
+      manager.closeSession(first);
+
+      // The abandoned attempt must not keep the only connection slot.
+      final second = connect();
+      await _waitFor(() => second.status == SessionStatus.verifyingHostKey);
+      manager.closeSession(second);
+      expect(manager.sessions, isEmpty);
+    },
+  );
 }
