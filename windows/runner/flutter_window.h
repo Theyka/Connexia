@@ -2,8 +2,11 @@
 #define RUNNER_FLUTTER_WINDOW_H_
 
 #include <flutter/dart_project.h>
+#include <flutter/encodable_value.h>
 #include <flutter/flutter_view_controller.h>
+#include <flutter/method_channel.h>
 
+#include <array>
 #include <memory>
 
 #include "win32_window.h"
@@ -23,6 +26,33 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  // Low-level keyboard hook, active only while a remote desktop has the
+  // keyboard locked and this window is in the foreground.
+  static LRESULT CALLBACK KeyboardHookProc(int code, WPARAM wparam,
+                                           LPARAM lparam);
+
+  void RegisterKeyboardChannel();
+
+  // Installs or removes the hook to match |keyboard_locked_|.
+  void UpdateKeyboardHook(bool window_active);
+
+  // Returns true if the key must be kept from the system.
+  bool CaptureKey(const KBDLLHOOKSTRUCT& key, bool down);
+
+  void SendSystemKey(DWORD key, bool down);
+
+  // The window that owns the hook. Hook procedures have no user data.
+  static FlutterWindow* hook_owner_;
+
+  HHOOK keyboard_hook_ = nullptr;
+  bool keyboard_locked_ = false;
+
+  // Keys that were kept from the system and are still held down.
+  std::array<bool, 256> captured_keys_{};
+
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      keyboard_channel_;
+
   // The project to run.
   flutter::DartProject project_;
 
