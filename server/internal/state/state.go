@@ -105,6 +105,35 @@ func Load() error {
 	return nil
 }
 
+// UserInfo is a copy of the account fields request handlers need. Accounts are
+// shared between requests, so a *model.User must only be used while holding
+// St.Mu; a UserInfo can be used freely.
+type UserInfo struct {
+	Email         string
+	IsAdmin       bool
+	EmailVerified bool
+	TotpEnabled   bool
+}
+
+// UserInfoOf returns a snapshot of the account, or false if it doesn't exist.
+func UserInfoOf(id string) (UserInfo, bool) {
+	St.Mu.RLock()
+	defer St.Mu.RUnlock()
+	u := St.Users[id]
+	if u == nil {
+		return UserInfo{}, false
+	}
+	return UserInfo{
+		Email:         u.Email,
+		IsAdmin:       u.IsAdmin,
+		EmailVerified: u.EmailVerified == nil || *u.EmailVerified,
+		TotpEnabled:   u.TotpSecret != "",
+	}, true
+}
+
+// The Persist functions, AccountIDOf and IssueSession expect the caller to hold
+// St.Mu for writing.
+
 func PersistUserID(id string) {
 	if err := store.DB.SaveUser(id, St.Users[id]); err != nil {
 		log.Printf("error saving user %s: %v", id, err)
