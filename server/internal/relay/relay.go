@@ -84,10 +84,8 @@ func Handle(w http.ResponseWriter, r *http.Request) {
 	conn.SetReadLimit(readLimit)
 
 	userID := state.AuthToken(token)
-	state.St.Mu.RLock()
-	account := state.St.Users[userID]
-	state.St.Mu.RUnlock()
-	if userID == "" || account == nil || (account.EmailVerified != nil && !*account.EmailVerified) {
+	account, ok := state.UserInfoOf(userID)
+	if !ok || !account.EmailVerified {
 		conn.Close(closeUnauthorized, "Your session expired. Sign in again.")
 		return
 	}
