@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -916,56 +917,58 @@ class _ConnexiaMark extends StatelessWidget {
       ),
       child: CustomPaint(
         painter: _ConnexiaMarkPainter(
-          color: AppColors.accent,
-
-          scale: size * 1.16 / 24,
+          ring: AppColors.textPrimary,
+          prompt: AppColors.accent,
         ),
       ),
     );
   }
 }
 
+/// The Connexia logo, a C around a terminal prompt, on a 64-unit grid. Keep it
+/// in step with `server/internal/web/static/img/favicon.svg`.
 class _ConnexiaMarkPainter extends CustomPainter {
-  final Color color;
-  final double scale;
+  final Color ring;
+  final Color prompt;
 
-  _ConnexiaMarkPainter({required this.color, required this.scale});
+  _ConnexiaMarkPainter({required this.ring, required this.prompt});
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
-
-    canvas.translate(
-      (size.width - 24 * scale) / 2,
-      (size.height - 24 * scale) / 2,
-    );
-    canvas.scale(scale, scale);
+    canvas.scale(size.width / 64, size.height / 64);
 
     final paint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
-      ..color = color;
+      ..strokeJoin = StrokeJoin.round;
 
-    paint.strokeWidth = 1.9;
-    final chevron = Path()
-      ..moveTo(6.6, 7.9)
-      ..lineTo(10.2, 12)
-      ..lineTo(6.6, 14.8);
-    canvas.drawPath(chevron, paint);
+    canvas.drawArc(
+      Rect.fromCircle(center: const Offset(34, 32), radius: 17.7),
+      math.pi / 4,
+      math.pi * 3 / 2,
+      false,
+      paint
+        ..color = ring
+        ..strokeWidth = 8,
+    );
 
-    paint.strokeWidth = 1.7;
-    final underscore = Path()
-      ..moveTo(12.1, 16.1)
-      ..lineTo(17.5, 16.1);
-    canvas.drawPath(underscore, paint);
+    canvas.drawPath(
+      Path()
+        ..moveTo(30, 24.5)
+        ..lineTo(37.5, 32)
+        ..lineTo(30, 39.5),
+      paint
+        ..color = prompt
+        ..strokeWidth = 7,
+    );
 
     canvas.restore();
   }
 
   @override
   bool shouldRepaint(covariant _ConnexiaMarkPainter oldDelegate) =>
-      oldDelegate.color != color || oldDelegate.scale != scale;
+      oldDelegate.ring != ring || oldDelegate.prompt != prompt;
 }
 
 class _AboutLink extends StatelessWidget {

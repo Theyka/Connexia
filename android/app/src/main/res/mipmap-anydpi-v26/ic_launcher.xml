@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Brand launcher icon: dark square with a teal terminal prompt.
+<!-- Brand launcher icon: dark square with a C around a terminal prompt.
      API 26+ uses this adaptive icon (color background + transparent
      foreground PNGs); older APIs fall back to the legacy
      mipmap-*/ic_launcher.png bitmaps. The monochrome layer reuses the
