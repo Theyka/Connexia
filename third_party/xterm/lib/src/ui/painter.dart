@@ -85,6 +85,11 @@ class TerminalPainter {
     _paragraphCache.clear();
   }
 
+  /// Releases the cached paragraphs.
+  void dispose() {
+    _paragraphCache.clear();
+  }
+
   /// Paints the cursor based on the current cursor type.
   void paintCursor(
     Canvas canvas,
