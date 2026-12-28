@@ -1166,24 +1166,149 @@ mod platform {
         ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT)
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn read_text() -> Option<String> {
-        arboard::Clipboard::new().ok()?.get_text().ok()
+        os_clipboard::read_text()
+    }
+
+    fn write_text(text: &str) {
+        os_clipboard::write_text(text);
+    }
+
+    /// AppKit's `NSPasteboard` may only be used on the main thread, while the
+    /// RDP session runs on its own thread, so every access is dispatched to the
+    /// main queue (which also provides the autorelease pool).
+    #[cfg(target_os = "macos")]
+    mod os_clipboard {
+        use std::ffi::c_void;
+
+        #[repr(C)]
+        struct DispatchQueue {
+            _private: [u8; 0],
+        }
+
+        // libdispatch is part of libSystem, which every binary links against.
+        extern "C" {
+            #[link_name = "_dispatch_main_q"]
+            static DISPATCH_MAIN_QUEUE: DispatchQueue;
+
+            fn dispatch_sync_f(
+                queue: *const DispatchQueue,
+                context: *mut c_void,
+                work: extern "C" fn(*mut c_void),
+            );
+
+            fn pthread_main_np() -> i32;
+        }
+
+        struct Job<F, R> {
+            work: Option<F>,
+            result: Option<R>,
+        }
+
+        /// Runs `work` on the main thread and waits for its result.
+        ///
+        /// The main thread never waits for an RDP session thread (sessions are
+        /// detached and controlled through channels), so this cannot deadlock.
+        fn on_main_thread<F, R>(work: F) -> Option<R>
+        where
+            F: FnOnce() -> R + Send,
+            R: Send,
+        {
+            extern "C" fn run<F: FnOnce() -> R, R>(context: *mut c_void) {
+                // SAFETY: `context` is the `Job` owned by the caller, which is
+                // blocked in `dispatch_sync_f` until this function returns.
+                let job = unsafe { &mut *context.cast::<Job<F, R>>() };
+                if let Some(work) = job.work.take() {
+                    // Unwinding must not cross the C frames of libdispatch.
+                    job.result =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).ok();
+                }
+            }
+
+            // SAFETY: takes no arguments and has no preconditions.
+            if unsafe { pthread_main_np() } != 0 {
+                // `dispatch_sync` onto the current queue would deadlock.
+                return Some(work());
+            }
+
+            let mut job = Job {
+                work: Some(work),
+                result: None,
+            };
+            // SAFETY: `job` outlives the synchronous call, and `run` is
+            // instantiated for exactly the `Job<F, R>` type passed as context.
+            unsafe {
+                dispatch_sync_f(
+                    std::ptr::addr_of!(DISPATCH_MAIN_QUEUE),
+                    std::ptr::addr_of_mut!(job).cast(),
+                    run::<F, R>,
+                );
+            }
+            job.result
+        }
+
+        pub fn read_text() -> Option<String> {
+            on_main_thread(|| arboard::Clipboard::new().ok()?.get_text().ok()).flatten()
+        }
+
+        pub fn write_text(text: &str) {
+            on_main_thread(|| {
+                if let Ok(mut clipboard) = arboard::Clipboard::new() {
+                    let _ = clipboard.set_text(text.to_owned());
+                }
+            });
+        }
+    }
+
+    /// On X11 and Wayland the clipboard contents are served by the process that
+    /// set them, so one handle is kept for the lifetime of the app. Dropping it
+    /// after every access would lose text that was just copied and open a new
+    /// display connection for every poll.
+    #[cfg(target_os = "linux")]
+    mod os_clipboard {
+        use std::sync::Mutex;
+
+        static CLIPBOARD: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
+
+        fn with_clipboard<R>(
+            work: impl FnOnce(&mut arboard::Clipboard) -> Result<R, arboard::Error>,
+        ) -> Option<R> {
+            let mut slot = CLIPBOARD.lock().unwrap_or_else(|error| error.into_inner());
+            if slot.is_none() {
+                *slot = arboard::Clipboard::new().ok();
+            }
+            match work(slot.as_mut()?) {
+                Ok(value) => Some(value),
+                // The clipboard is empty, holds no text, or is briefly locked.
+                Err(
+                    arboard::Error::ContentNotAvailable
+                    | arboard::Error::ConversionFailure
+                    | arboard::Error::ClipboardOccupied,
+                ) => None,
+                // The display connection may be gone; reconnect next time.
+                Err(_) => {
+                    *slot = None;
+                    None
+                }
+            }
+        }
+
+        pub fn read_text() -> Option<String> {
+            with_clipboard(|clipboard| clipboard.get_text())
+        }
+
+        pub fn write_text(text: &str) {
+            with_clipboard(|clipboard| clipboard.set_text(text.to_owned()));
+        }
     }
 
     // Android/iOS have no arboard backend; clipboard redirection stays idle.
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    fn read_text() -> Option<String> {
-        None
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    fn write_text(text: &str) {
-        if let Ok(mut clipboard) = arboard::Clipboard::new() {
-            let _ = clipboard.set_text(text.to_owned());
+    mod os_clipboard {
+        pub fn read_text() -> Option<String> {
+            None
         }
-    }
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    fn write_text(_text: &str) {}
+        pub fn write_text(_text: &str) {}
+    }
 }
