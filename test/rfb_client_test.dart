@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:connexia/core/host_protocol.dart';
+import 'package:connexia/core/remote/remote_session.dart';
 import 'package:connexia/core/remote/rfb_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pointycastle/export.dart' as pc;
@@ -100,6 +102,103 @@ void main() {
     expect(responseOk, isTrue);
     client.close();
   });
+
+  RfbClient quietClient({void Function(String)? onError}) => RfbClient(
+    onFramebufferUpdate: (_, _, _, _, _) {},
+    onDesktopResize: (_, _) {},
+    onClipboard: (_) {},
+    onClosed: () {},
+    onError: onError ?? (_) {},
+    readRegion: (x, y, w, h) => Uint8List(w * h * 4),
+  );
+
+  test('a rejected login reports the reason the server gives', () async {
+    final connected = quietClient().connect(
+      InternetAddress.loopbackIPv4.address,
+      server.port,
+      '',
+    );
+    await waitForPeer();
+    peer!.add('RFB 003.008\n'.codeUnits);
+    peer!.add([1, 1]); // one type: none
+    peer!.add([0, 0, 0, 1, 0, 0, 0, 4, ...'busy'.codeUnits]);
+    await expectLater(
+      connected.timeout(const Duration(seconds: 3)),
+      throwsA(isA<RfbException>().having((e) => e.message, 'message', 'busy')),
+    );
+  });
+
+  test('speaks the older protocol of an older server', () async {
+    final connected = quietClient().connect(
+      InternetAddress.loopbackIPv4.address,
+      server.port,
+      '',
+    );
+    await waitForPeer();
+    peer!.add('RFB 003.003\n'.codeUnits);
+    expect(String.fromCharCodes(await reader.read(12)), 'RFB 003.003\n');
+    peer!.add([0, 0, 0, 1]); // the server picks: none, without a result
+    await reader.read(1); // client init
+    await _sendServerInit(peer!);
+    await connected.timeout(const Duration(seconds: 3));
+  });
+
+  test('the wheel presses buttons 4 and 5 and keeps held ones', () async {
+    final session = RemoteSession(
+      id: 'v',
+      title: 'v',
+      protocol: HostProtocol.vnc,
+      width: 2,
+      height: 2,
+    );
+    final adapter = RfbClientAdapter(session);
+    addTearDown(adapter.close);
+    adapter.start(InternetAddress.loopbackIPv4.address, server.port, '');
+    await waitForPeer();
+    unawaited(_serverHandshake(reader, peer!, securityTypes: [1]));
+    while (session.status != RemoteStatus.connected) {
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+    }
+    await _waitForClientMessages(reader);
+
+    adapter.sendWheel(0, 1, 1, 1);
+    adapter.sendWheel(2, 1, 1, -1); // right button held
+    final masks = <int>[];
+    while (masks.length < 4) {
+      final type = (await reader.read(1))[0];
+      if (type == 3) await reader.read(9);
+      if (type == 5) masks.add((await reader.read(5))[0]);
+    }
+    expect(masks, [8, 0, 4 | 16, 4]);
+  });
+
+  test('input before connecting and after closing is ignored', () {
+    final client = quietClient();
+    client.sendKey(65, true);
+    client.sendPointer(1, 0, 0);
+    client.sendClipboard('text');
+    client.close();
+    client.sendKey(65, false);
+  });
+
+  test('an oversized rectangle ends the session with an error', () async {
+    final error = Completer<String>();
+    final client = quietClient(onError: error.complete);
+    final connected = client.connect(
+      InternetAddress.loopbackIPv4.address,
+      server.port,
+      '',
+    );
+    await waitForPeer();
+    unawaited(_serverHandshake(reader, peer!, securityTypes: [1]));
+    await connected;
+    // One raw rectangle of 65535x65535 on a 2x2 desktop.
+    peer!.add([0, 0, 0, 1, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0]);
+    expect(
+      await error.future.timeout(const Duration(seconds: 3)),
+      contains('oversized rectangle'),
+    );
+  });
 }
 
 Future<void> _serverHandshake(
@@ -111,6 +210,7 @@ Future<void> _serverHandshake(
   await reader.read(12);
   socket.add([securityTypes.length, ...securityTypes]);
   await reader.read(1); // chosen type
+  socket.add([0, 0, 0, 0]); // security result
   await reader.read(1); // client init
   await _sendServerInit(socket);
 }
