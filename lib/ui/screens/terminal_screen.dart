@@ -7,20 +7,18 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:xterm/xterm.dart';
 
-import '../../core/db/database.dart';
 import '../../core/debug_log.dart';
 import '../../core/shortcuts.dart';
 import '../../core/ssh/session_manager.dart';
 import '../../core/terminal/scrollback_search.dart';
 import '../../core/terminal/themes.dart';
 import '../state/nav.dart';
-import '../../core/sync/team_providers.dart';
 import '../state/providers.dart';
 import '../theme/app_colors.dart';
 import '../utils/clipboard.dart';
 import '../utils/context_menu.dart';
+import '../widgets/snippets_sidebar.dart';
 import '../widgets/window_title_bar.dart';
-import 'snippets_screen.dart';
 
 class TerminalScreen extends ConsumerStatefulWidget {
   const TerminalScreen({super.key});
@@ -29,14 +27,13 @@ class TerminalScreen extends ConsumerStatefulWidget {
   ConsumerState<TerminalScreen> createState() => _TerminalScreenState();
 }
 
-class _TerminalScreenState extends ConsumerState<TerminalScreen> {
+class _TerminalScreenState extends ConsumerState<TerminalScreen>
+    with SnippetEditorHost {
   bool _showSearch = false;
   final _searchController = TextEditingController();
   final Map<String, ScrollbackSearch> _searches = {};
   final Map<String, FocusNode> _paneFocusNodes = {};
   final GlobalKey _terminalAreaKey = GlobalKey();
-  String? _editSnippetId;
-  bool _creatingSnippet = false;
   String? _loggedTheme;
 
   final Map<String, double> _sessionFontSize = {};
@@ -56,6 +53,8 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
       _paneFocusNodes.remove(id)!.dispose();
     }
     _sessionFontSize.removeWhere((id, _) => !live.contains(id));
+    // Each search holds on to its terminal and thus the whole scrollback.
+    _searches.removeWhere((id, _) => !live.contains(id));
   }
 
   @override
@@ -64,6 +63,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     for (final node in _paneFocusNodes.values) {
       node.dispose();
     }
+    _searches.clear();
     super.dispose();
   }
 
@@ -446,14 +446,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
       );
     }
 
-    ref.listen<SnippetEditorRequest?>(snippetEditorRequestProvider, (_, next) {
-      if (next == null) return;
-      ref.read(snippetEditorRequestProvider.notifier).state = null;
-      setState(() {
-        _creatingSnippet = next.snippetId == null;
-        _editSnippetId = next.snippetId;
-      });
-    });
+    final snippetEditor = watchSnippetEditor(AppSection.terminals);
 
     if (active == null) {
       return const SizedBox.shrink();
@@ -461,22 +454,8 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
 
     _pruneFocusNodes(sessions);
 
-    final snippetsAsync = ref.watch(scopedSnippetsProvider);
-    Snippet? editingSnippet;
-    if (_editSnippetId != null) {
-      final snippets = snippetsAsync.value ?? const <Snippet>[];
-      for (final snippet in snippets) {
-        if (snippet.id == _editSnippetId) {
-          editingSnippet = snippet;
-          break;
-        }
-      }
-    }
-
-    final snippetPanelOpen = _creatingSnippet || editingSnippet != null;
-
     final inTerminals = ref.watch(appSectionProvider) == AppSection.terminals;
-    if (inTerminals && !snippetPanelOpen) {
+    if (inTerminals && snippetEditor == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           _paneFocusNodes[active.id]?.requestFocus();
@@ -503,10 +482,49 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
           ),
         ),
         if (snippetsOpen)
-          _SnippetsSidebar(
-            onToggleSearch: () => setState(() => _showSearch = !_showSearch),
-            fontSize: settings.fontSize,
-            onZoom: (delta) => _zoomBy(delta),
+          SnippetsSidebar(
+            headerActions: [
+              SidebarIconButton(
+                icon: Icons.search,
+                tooltip: 'Find in terminal (Ctrl+Shift+F)',
+                onTap: () => setState(() => _showSearch = !_showSearch),
+              ),
+            ],
+            actions: [
+              SnippetAction(
+                icon: Icons.play_arrow,
+                label: 'Run',
+                tooltip: 'Run in the active terminal',
+                onSelected: (snippet) {
+                  if (!manager.runInActiveSession(snippet.command)) {
+                    _toast('No connected terminal to run in');
+                  }
+                },
+              ),
+              SnippetAction(
+                icon: Icons.playlist_play,
+                label: 'Run in all tabs',
+                onSelected: (snippet) {
+                  if (manager.runInAllConnected(snippet.command) == 0) {
+                    _toast('No connected terminals');
+                  }
+                },
+              ),
+              SnippetAction(
+                icon: Icons.content_paste,
+                label: 'Paste',
+                tooltip: 'Paste into the active terminal',
+                onSelected: (snippet) => _toast(
+                  manager.pasteToActiveSession(snippet.command)
+                      ? 'Pasted into the active terminal'
+                      : 'No connected terminal to paste into',
+                ),
+              ),
+            ],
+            footer: _ZoomFooter(
+              fontSize: settings.fontSize,
+              onZoom: (delta) => _zoomBy(delta),
+            ),
           ),
       ],
     );
@@ -514,7 +532,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
     final sizeBadgeVisible =
         _sizeBadgeUntil != null && _sizeBadgeUntil!.isAfter(DateTime.now());
 
-    if (snippetPanelOpen || sizeBadgeVisible) {
+    if (snippetEditor != null || sizeBadgeVisible) {
       terminalArea = Stack(
         children: [
           Positioned.fill(child: terminalArea),
@@ -532,35 +550,18 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                 ),
               ),
             ),
-          if (snippetPanelOpen) ...[
-            Positioned.fill(
-              child: GestureDetector(
-                onTap: () => setState(() {
-                  _editSnippetId = null;
-                  _creatingSnippet = false;
-                }),
-                child: const ColoredBox(color: Color(0x66000000)),
-              ),
-            ),
-            Positioned(
-              right: 0,
-              top: 0,
-              bottom: 0,
-              child: SnippetEditorPanel(
-                snippet: editingSnippet,
-                creating: _creatingSnippet,
-                onClose: () => setState(() {
-                  _editSnippetId = null;
-                  _creatingSnippet = false;
-                }),
-              ),
-            ),
-          ],
+          ...?snippetEditor,
         ],
       );
     }
 
     return Scaffold(backgroundColor: AppColors.background, body: terminalArea);
+  }
+
+  void _toast(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
+    );
   }
 }
 
@@ -1439,582 +1440,72 @@ class _SearchBarState extends State<_SearchBar> {
   }
 }
 
-class _SnippetsSidebar extends ConsumerWidget {
-  final VoidCallback onToggleSearch;
+class _ZoomFooter extends StatelessWidget {
   final double fontSize;
   final ValueChanged<int> onZoom;
 
-  const _SnippetsSidebar({
-    required this.onToggleSearch,
-    required this.fontSize,
-    required this.onZoom,
-  });
+  const _ZoomFooter({required this.fontSize, required this.onZoom});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final snippets = ref.watch(scopedSnippetsProvider);
-
-    return Container(
-      width: 320,
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        border: Border(left: BorderSide(color: AppColors.border)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
-            child: Row(
-              children: [
-                Icon(Icons.code, size: 16, color: AppColors.accent),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Snippets',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textPrimary,
-                    ),
-                  ),
-                ),
-                _SidebarIconButton(
-                  icon: Icons.search,
-                  tooltip: 'Find in terminal (Ctrl+Shift+F)',
-                  onTap: onToggleSearch,
-                ),
-                const SizedBox(width: 6),
-                _SidebarIconButton(
-                  icon: Icons.add,
-                  tooltip: 'New snippet',
-                  onTap: () => showSnippetEditor(ref),
-                ),
-              ],
-            ),
-          ),
-          const Divider(height: 1),
-          Expanded(
-            child: snippets.when(
-              loading: () => const Center(
-                child: SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Divider(height: 1),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(10, 5, 10, 7),
+          child: Row(
+            children: [
+              Text(
+                'Zoom',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textFaint,
                 ),
               ),
-              error: (e, _) => Center(
+              const SizedBox(width: 8),
+              Expanded(
                 child: Text(
-                  'Error: $e',
-                  style: const TextStyle(fontSize: 12, color: AppColors.danger),
-                ),
-              ),
-              data: (items) {
-                if (items.isEmpty) {
-                  return _NoSnippets(onCreate: () => showSnippetEditor(ref));
-                }
-                return ListView.builder(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  itemCount: items.length,
-                  itemBuilder: (context, index) {
-                    final snippet = items[index];
-                    return _SnippetRow(
-                      snippet: snippet,
-                      onRun: () => _runCurrent(context, ref, snippet),
-                      onPaste: () => _pasteCurrent(context, ref, snippet),
-                      onRunAll: () => _runAll(context, ref, snippet),
-                      onEdit: () => showSnippetEditor(ref, snippet: snippet),
-                      onCopy: () => _copySnippet(context, ref, snippet),
-                      onDelete: () => _deleteSnippet(context, ref, snippet),
-                    );
-                  },
-                );
-              },
-            ),
-          ),
-          const Divider(height: 1),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(10, 5, 10, 7),
-            child: Row(
-              children: [
-                Text(
-                  'Zoom',
+                  'Ctrl+wheel / Ctrl+= / Ctrl+-',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
+                    fontSize: 10.5,
                     color: AppColors.textFaint,
                   ),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Ctrl+wheel / Ctrl+= / Ctrl+-',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      color: AppColors.textFaint,
-                    ),
-                  ),
-                ),
-                _ZoomButton(
-                  icon: Icons.remove,
-                  tooltip: 'Zoom out (Ctrl+-)',
-                  onTap: fontSize > _TerminalScreenState._minFontSize
-                      ? () => onZoom(-1)
-                      : null,
-                ),
-                SizedBox(
-                  width: 44,
-                  child: Text(
-                    '${(fontSize / 14 * 100).round()}%',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: AppColors.textSecondary,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ),
-                _ZoomButton(
-                  icon: Icons.add,
-                  tooltip: 'Zoom in (Ctrl+=)',
-                  onTap: fontSize < _TerminalScreenState._maxFontSize
-                      ? () => onZoom(1)
-                      : null,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _toast(BuildContext context, String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
-    );
-  }
-
-  void _runCurrent(BuildContext context, WidgetRef ref, Snippet snippet) {
-    final ok = ref
-        .read(sessionManagerProvider)
-        .runInActiveSession(snippet.command);
-    if (!ok) {
-      _toast(context, 'No connected terminal to run in');
-    }
-  }
-
-  void _pasteCurrent(BuildContext context, WidgetRef ref, Snippet snippet) {
-    final ok = ref
-        .read(sessionManagerProvider)
-        .pasteToActiveSession(snippet.command);
-    _toast(
-      context,
-      ok
-          ? 'Pasted into the active terminal'
-          : 'No connected terminal to paste into',
-    );
-  }
-
-  void _runAll(BuildContext context, WidgetRef ref, Snippet snippet) {
-    final count = ref
-        .read(sessionManagerProvider)
-        .runInAllConnected(snippet.command);
-    if (count == 0) {
-      _toast(context, 'No connected terminals');
-    }
-  }
-
-  Future<void> _copySnippet(
-    BuildContext context,
-    WidgetRef ref,
-    Snippet snippet,
-  ) async {
-    await Clipboard.setData(ClipboardData(text: snippet.command));
-    if (!context.mounted) return;
-    _toast(context, 'Command copied to clipboard');
-  }
-
-  Future<void> _deleteSnippet(
-    BuildContext context,
-    WidgetRef ref,
-    Snippet snippet,
-  ) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete snippet?'),
-        content: Text('Delete "${snippet.title}"?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.danger,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true) {
-      await ref.read(appDatabaseProvider).deleteSnippet(snippet.id);
-    }
-  }
-}
-
-class _NoSnippets extends StatelessWidget {
-  final VoidCallback onCreate;
-
-  const _NoSnippets({required this.onCreate});
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.code, size: 30, color: AppColors.textFaint),
-            const SizedBox(height: 12),
-            const Text(
-              'No snippets yet',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Save reusable commands and send them to any terminal.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 12,
-                height: 1.4,
-                color: AppColors.textSecondary,
               ),
-            ),
-            const SizedBox(height: 12),
-            TextButton.icon(
-              onPressed: onCreate,
-              icon: const Icon(Icons.add, size: 15),
-              label: const Text('New snippet'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SnippetRow extends StatefulWidget {
-  final Snippet snippet;
-  final VoidCallback onRun;
-  final VoidCallback onPaste;
-  final VoidCallback onRunAll;
-  final VoidCallback onEdit;
-  final VoidCallback onCopy;
-  final VoidCallback onDelete;
-
-  const _SnippetRow({
-    required this.snippet,
-    required this.onRun,
-    required this.onPaste,
-    required this.onRunAll,
-    required this.onEdit,
-    required this.onCopy,
-    required this.onDelete,
-  });
-
-  @override
-  State<_SnippetRow> createState() => _SnippetRowState();
-}
-
-class _SnippetRowState extends State<_SnippetRow> {
-  bool _hovered = false;
-  bool _expanded = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final command = widget.snippet.command;
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: InkWell(
-        onTap: widget.onRun,
-        onSecondaryTapDown: (details) =>
-            _showContextMenu(context, details.globalPosition),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
-          color: _hovered ? AppColors.surfaceAlt : Colors.transparent,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Stack(
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              widget.snippet.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            if (!_expanded) ...[
-                              const SizedBox(height: 2),
-                              Text(
-                                command.replaceAll('\n', ' '),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontFamily: 'JetBrainsMono',
-                                  color: AppColors.textFaint,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-
-                  Positioned(
-                    top: 0,
-                    right: 0,
-                    child: AnimatedOpacity(
-                      opacity: _hovered ? 1 : 0,
-                      duration: const Duration(milliseconds: 120),
-                      child: IgnorePointer(
-                        ignoring: !_hovered,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.centerLeft,
-                              end: Alignment.centerRight,
-                              stops: const [0.0, 0.4, 1.0],
-                              colors: [
-                                AppColors.surfaceAlt.withValues(alpha: 0),
-                                AppColors.surfaceAlt.withValues(alpha: 0.6),
-                                AppColors.surfaceAlt,
-                              ],
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const SizedBox(width: 4),
-                              _SidebarIconButton(
-                                icon: Icons.play_arrow,
-                                tooltip: 'Run in the active terminal',
-                                onTap: widget.onRun,
-                              ),
-                              _SidebarIconButton(
-                                icon: Icons.content_paste,
-                                tooltip: 'Paste into the active terminal',
-                                onTap: widget.onPaste,
-                              ),
-                              _SidebarIconButton(
-                                icon: _expanded
-                                    ? Icons.visibility_off_outlined
-                                    : Icons.visibility_outlined,
-                                tooltip: _expanded
-                                    ? 'Collapse'
-                                    : 'View full command',
-                                onTap: () =>
-                                    setState(() => _expanded = !_expanded),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+              _ZoomButton(
+                icon: Icons.remove,
+                tooltip: 'Zoom out (Ctrl+-)',
+                onTap: fontSize > _TerminalScreenState._minFontSize
+                    ? () => onZoom(-1)
+                    : null,
               ),
-              if (_expanded)
-                Container(
-                  constraints: const BoxConstraints(maxHeight: 220),
-                  margin: const EdgeInsets.only(top: 4),
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: AppColors.card,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: AppColors.border),
-                  ),
-                  child: SingleChildScrollView(
-                    child: SelectableText(
-                      command,
-                      style: TextStyle(
-                        fontSize: 11,
-                        height: 1.45,
-                        fontFamily: 'JetBrainsMono',
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
+              SizedBox(
+                width: 44,
+                child: Text(
+                  '${(fontSize / 14 * 100).round()}%',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
+              ),
+              _ZoomButton(
+                icon: Icons.add,
+                tooltip: 'Zoom in (Ctrl+=)',
+                onTap: fontSize < _TerminalScreenState._maxFontSize
+                    ? () => onZoom(1)
+                    : null,
+              ),
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  Future<void> _showContextMenu(BuildContext context, Offset position) async {
-    final action = await showContextMenuAt<String>(
-      context: context,
-      globalPosition: position,
-      items: const [
-        PopupMenuItem(
-          value: 'run',
-          child: _SidebarMenuItem(icon: Icons.play_arrow, label: 'Run'),
-        ),
-        PopupMenuItem(
-          value: 'edit',
-          child: _SidebarMenuItem(icon: Icons.edit_outlined, label: 'Edit'),
-        ),
-        PopupMenuItem(
-          value: 'runAll',
-          child: _SidebarMenuItem(
-            icon: Icons.playlist_play,
-            label: 'Run in all tabs',
-          ),
-        ),
-        PopupMenuItem(
-          value: 'paste',
-          child: _SidebarMenuItem(icon: Icons.content_paste, label: 'Paste'),
-        ),
-        PopupMenuItem(
-          value: 'copy',
-          child: _SidebarMenuItem(
-            icon: Icons.copy_outlined,
-            label: 'Copy to clipboard',
-          ),
-        ),
-        PopupMenuItem(
-          value: 'viewMore',
-          child: _SidebarMenuItem(
-            icon: Icons.visibility_outlined,
-            label: 'View more',
-          ),
-        ),
-        PopupMenuItem(
-          value: 'delete',
-          child: _SidebarMenuItem(
-            icon: Icons.delete_outline,
-            label: 'Delete',
-            danger: true,
-          ),
-        ),
       ],
-    );
-    if (!context.mounted) return;
-    switch (action) {
-      case 'run':
-        widget.onRun();
-      case 'edit':
-        widget.onEdit();
-      case 'runAll':
-        widget.onRunAll();
-      case 'paste':
-        widget.onPaste();
-      case 'copy':
-        widget.onCopy();
-      case 'viewMore':
-        setState(() => _expanded = !_expanded);
-      case 'delete':
-        widget.onDelete();
-    }
-  }
-}
-
-class _SidebarMenuItem extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final bool danger;
-
-  const _SidebarMenuItem({
-    required this.icon,
-    required this.label,
-    this.danger = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Icon(
-          icon,
-          size: 16,
-          color: danger ? AppColors.danger : AppColors.accent,
-        ),
-        const SizedBox(width: 10),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 13,
-            color: danger ? AppColors.danger : AppColors.textPrimary,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _SidebarIconButton extends StatefulWidget {
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-
-  const _SidebarIconButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-  });
-
-  @override
-  State<_SidebarIconButton> createState() => _SidebarIconButtonState();
-}
-
-class _SidebarIconButtonState extends State<_SidebarIconButton> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: widget.tooltip,
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: InkWell(
-          onTap: widget.onTap,
-          borderRadius: BorderRadius.circular(6),
-          child: Container(
-            padding: const EdgeInsets.all(5),
-            decoration: BoxDecoration(
-              color: _hovered ? AppColors.cardHover : AppColors.card,
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                color: _hovered ? AppColors.borderStrong : AppColors.border,
-              ),
-            ),
-            child: Icon(widget.icon, size: 16, color: AppColors.textSecondary),
-          ),
-        ),
-      ),
     );
   }
 }
