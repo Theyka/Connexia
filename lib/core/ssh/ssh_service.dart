@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:cryptography/cryptography.dart' show Sha256;
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/foundation.dart';
 
@@ -34,27 +35,62 @@ List<String> unlockKeyPems(List<Object?> args) {
   return result;
 }
 
+/// Closes an [SSHClient] when a connection attempt is cancelled.
+///
+/// The cancel future can outlive the attempt by a long time (callers keep the
+/// completer around for the lifetime of a screen), so the client is released as
+/// soon as the attempt settles. Otherwise it would be retained by the future's
+/// callback, and a later cancel would kill an established connection.
+class _CancelGuard {
+  _CancelGuard(this._client);
+
+  SSHClient? _client;
+
+  void fire() => _client?.close();
+  void release() => _client = null;
+}
+
 class SshService {
   static const Duration socketTimeout = Duration(seconds: 15);
   static const Duration handshakeTimeout = Duration(seconds: 25);
   static const Duration authTimeout = Duration(seconds: 12);
 
+  static const int _maxCachedIdentities = 8;
+
+  /// Parsed keys by a digest of their PEM and passphrase, least recently used
+  /// first. The digest keeps the raw secrets out of the map keys.
   final Map<String, List<SSHKeyPair>> _identityCache = {};
+
+  static Future<String> _identityCacheKey(
+    List<String> pems,
+    String? passphrase,
+  ) async {
+    final digest = await Sha256().hash(
+      utf8.encode(jsonEncode([pems, passphrase])),
+    );
+    return base64Encode(digest.bytes);
+  }
 
   Future<List<SSHKeyPair>> _parseIdentities(
     List<String> pems,
     String? passphrase,
   ) async {
     if (pems.isEmpty) return const [];
-    final cacheKey = '${pems.join('|')}|$passphrase';
-    final cached = _identityCache[cacheKey];
-    if (cached != null) return cached;
+    final cacheKey = await _identityCacheKey(pems, passphrase);
+    final cached = _identityCache.remove(cacheKey);
+    if (cached != null) {
+      _identityCache[cacheKey] = cached;
+      return cached;
+    }
 
     final needsIsolate = pems.any((p) => SSHKeyPair.isEncryptedPem(p));
     final identities = needsIsolate
         ? await _unlockInIsolate(pems, passphrase)
         : [for (final p in pems) ...SSHKeyPair.fromPem(p, null)];
     _identityCache[cacheKey] = identities;
+    if (_identityCache.length > _maxCachedIdentities) {
+      _identityCache.remove(_identityCache.keys.first);
+    }
     return identities;
   }
 
@@ -88,7 +124,13 @@ class SshService {
       throw const SshConnectCancelled();
     }
 
-    final identities = await _parseIdentities(privateKeys, passphrase);
+    final List<SSHKeyPair> identities;
+    try {
+      identities = await _parseIdentities(privateKeys, passphrase);
+    } catch (_) {
+      socket.destroy();
+      rethrow;
+    }
     if (isCancelled()) {
       socket.destroy();
       throw const SshConnectCancelled();
@@ -118,15 +160,19 @@ class SshService {
 
     // Closing the client makes the pending authentication future fail, so a
     // cancel that arrives while we're waiting is observed here as well.
+    final guard = _CancelGuard(client);
     if (cancel != null) {
-      unawaited(cancel.future.whenComplete(client.close));
+      unawaited(cancel.future.whenComplete(guard.fire));
     }
 
     try {
       await client.authenticated;
     } catch (_) {
+      client.close();
       if (isCancelled()) throw const SshConnectCancelled();
       rethrow;
+    } finally {
+      guard.release();
     }
     if (isCancelled()) {
       client.close();
@@ -146,6 +192,7 @@ class SshService {
     onVerifyHostKey,
     int terminalWidth = 80,
     int terminalHeight = 24,
+    Completer<void>? cancel,
   }) async {
     final client = await connectClient(
       host: host,
@@ -155,17 +202,30 @@ class SshService {
       privateKeys: privateKeys,
       passphrase: passphrase,
       onVerifyHostKey: onVerifyHostKey,
+      cancel: cancel,
     );
 
-    final shell = await client.shell(
-      pty: SSHPtyConfig(
-        type: 'xterm-256color',
-        width: terminalWidth,
-        height: terminalHeight,
-      ),
-    );
+    final guard = _CancelGuard(client);
+    if (cancel != null) {
+      unawaited(cancel.future.whenComplete(guard.fire));
+    }
 
-    return SshConnection(client: client, shell: shell);
+    try {
+      final shell = await client.shell(
+        pty: SSHPtyConfig(
+          type: 'xterm-256color',
+          width: terminalWidth,
+          height: terminalHeight,
+        ),
+      );
+      return SshConnection(client: client, shell: shell);
+    } catch (_) {
+      client.close();
+      if (cancel?.isCompleted ?? false) throw const SshConnectCancelled();
+      rethrow;
+    } finally {
+      guard.release();
+    }
   }
 
   Future<SSHForwardChannel> openForwardLocalChannel(
