@@ -230,8 +230,12 @@ every member's devices, end-to-end encrypted. The server never sees the data
    key; your client wraps the workspace data key with it and uploads the
    share. Only invited members can decrypt the workspace.
 3. **Activate a workspace** to scope the Hosts / Groups / Keys / Snippets /
-   Tunnels screens to that workspace. Switch back to **Personal scope** any
-   time.
+   Tunnels screens to that workspace. Everything you add while it is active
+   is shared with its members, including saved passwords and private keys.
+   Switch back to **Personal scope** any time. Changes to the active
+   workspace are pushed within seconds and fetched every two minutes. All
+   members need an up-to-date app: older versions can't open a workspace once
+   a newer one has synced it.
 4. Every push records a server-side audit event automatically (who synced
    what revision, when, from which IP). The client additionally attaches a
    plaintext action summary (`host.create`, `key.delete`, …) so the audit
