@@ -47,6 +47,11 @@ func HandlePost(w http.ResponseWriter, r *http.Request, userId string) {
 
 	state.St.Mu.Lock()
 	defer state.St.Mu.Unlock()
+	account := state.St.Users[userId]
+	if account == nil {
+		httpx.SendError(w, 401, "unknown account")
+		return
+	}
 	current := state.St.Blobs[userId]
 	if current == nil {
 		current = &model.Blob{Revision: 0}
@@ -60,6 +65,6 @@ func HandlePost(w http.ResponseWriter, r *http.Request, userId string) {
 	next := &model.Blob{Revision: current.Revision + 1, Blob: &blobStr, UpdatedAt: &ts}
 	state.St.Blobs[userId] = next
 	state.PersistBlobID(userId)
-	log.Printf("[%s] sync %s -> revision %d", cryptoutil.NowISO(), state.St.Users[userId].Email, next.Revision)
+	log.Printf("[%s] sync %s -> revision %d", cryptoutil.NowISO(), account.Email, next.Revision)
 	httpx.SendJSON(w, 200, map[string]any{"revision": next.Revision})
 }
