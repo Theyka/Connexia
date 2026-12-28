@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
+import 'package:uuid/uuid.dart';
 
 part 'database.g.dart';
 
@@ -450,6 +451,41 @@ class AppDatabase extends _$AppDatabase {
       (delete(groups)..where((t) => t.id.equals(id))).go();
   Future<void> deleteHostsInGroup(String groupId) =>
       (delete(hosts)..where((t) => t.groupId.equals(groupId))).go();
+
+  /// Copies a host including its credentials. The password can be copied as it
+  /// is, since every host uses the same vault key.
+  Future<void> duplicateHost(Host host) => into(hosts).insert(
+    host.copyWith(
+      id: const Uuid().v4(),
+      name: '${host.name} (copy)',
+      favorite: false,
+      lastConnected: const Value(null),
+    ),
+  );
+
+  /// Copies a group including its default credentials, and with [withHosts]
+  /// also every host in it.
+  Future<void> duplicateGroup(Group group, {required bool withHosts}) =>
+      transaction(() async {
+        final newId = const Uuid().v4();
+        await into(
+          groups,
+        ).insert(group.copyWith(id: newId, name: '${group.name} (copy)'));
+        if (!withHosts) return;
+        final members = await (select(
+          hosts,
+        )..where((t) => t.groupId.equals(group.id))).get();
+        for (final host in members) {
+          await into(hosts).insert(
+            host.copyWith(
+              id: const Uuid().v4(),
+              groupId: Value(newId),
+              favorite: false,
+              lastConnected: const Value(null),
+            ),
+          );
+        }
+      });
 
   Future<void> upsertIdentity(IdentitiesCompanion entry) =>
       into(identities).insertOnConflictUpdate(entry);
