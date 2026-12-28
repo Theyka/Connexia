@@ -76,15 +76,6 @@ class FileSecretStorage implements SecretStorage {
     return File(p.join(directory.path, '$name.sec'));
   }
 
-  Future<File> _ensureFile(String key) async {
-    await directory.create(recursive: true);
-    final file = _file(key);
-    if (Platform.isMacOS || Platform.isLinux) {
-      await Process.run('chmod', ['600', file.path]);
-    }
-    return file;
-  }
-
   @override
   Future<String?> read(String key) async {
     final file = _file(key);
@@ -92,18 +83,47 @@ class FileSecretStorage implements SecretStorage {
     return file.readAsString();
   }
 
+  /// Tail of the write queue: writes share a temp file per key, so they must
+  /// not overlap.
+  Future<void> _lastWrite = Future.value();
+
   @override
-  Future<void> write(String key, String value) async {
-    final file = await _ensureFile(key);
-    await file.writeAsString(value, flush: true);
+  Future<void> write(String key, String value) {
+    final result = _lastWrite.then((_) => _replace(key, value));
+    _lastWrite = result.catchError((_) {});
+    return result;
+  }
+
+  Future<void> _replace(String key, String value) async {
+    await directory.create(recursive: true);
+    final file = _file(key);
+    // Restrict the permissions while the file is still empty, so the secret is
+    // never readable by others, and only then move it into place: an
+    // interrupted write must not corrupt the existing secret.
+    final temp = File('${file.path}.tmp');
+    if (await temp.exists()) await temp.delete();
+    await temp.create();
+    if (Platform.isMacOS || Platform.isLinux) {
+      final result = await Process.run('chmod', ['600', temp.path]);
+      if (result.exitCode != 0) {
+        throw FileSystemException(
+          'Could not restrict permissions: ${result.stderr}',
+          temp.path,
+        );
+      }
+    }
+    await temp.writeAsString(value, flush: true);
+    await temp.rename(file.path);
   }
 
   @override
-  Future<void> delete(String key) async {
-    final file = _file(key);
-    if (await file.exists()) {
-      await file.delete();
-    }
+  Future<void> delete(String key) {
+    final result = _lastWrite.then((_) async {
+      final file = _file(key);
+      if (await file.exists()) await file.delete();
+    });
+    _lastWrite = result.catchError((_) {});
+    return result;
   }
 }
 
