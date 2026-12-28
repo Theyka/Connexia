@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:pointycastle/export.dart' as pc;
@@ -28,6 +30,13 @@ class RfbClient {
   final void Function(String message) onError;
   final Uint8List Function(int x, int y, int w, int h) readRegion;
 
+  /// Upper bounds for sizes announced by the server. They are plain u32/u16
+  /// values on the wire, so without a cap a broken or hostile server could make
+  /// the client allocate gigabytes.
+  static const int _maxTextBytes = 64 * 1024;
+  static const int _maxClipboardBytes = 16 * 1024 * 1024;
+  static const int _maxDesktopPixels = 8192 * 8192;
+
   Socket? _socket;
   _ByteReader? _reader;
   bool _closed = false;
@@ -43,19 +52,30 @@ class RfbClient {
       port,
       timeout: const Duration(seconds: 15),
     );
+    if (_closed) {
+      socket.destroy();
+      throw StateError('Connection closed');
+    }
     socket.setOption(SocketOption.tcpNoDelay, true);
+    // Failed writes surface here; the reader reports the broken connection.
+    unawaited(socket.done.then((_) {}, onError: (_) {}));
     _socket = socket;
     _reader = _ByteReader(socket);
 
-    final version = await _readVersion();
-    _socket!.add(utf8.encode('RFB 003.008\n'));
+    try {
+      final minor = _negotiateMinor(await _readVersion());
+      _send(utf8.encode('RFB 003.00$minor\n'));
 
-    await _authenticate(version, password);
+      await _authenticate(minor, password);
 
-    // ClientInit with shared flag.
-    _socket!.add([1]);
+      // ClientInit with shared flag.
+      _send([1]);
 
-    await _readServerInit();
+      await _readServerInit();
+    } catch (_) {
+      _release();
+      rethrow;
+    }
 
     // Request a convenient 32-bit RGBA pixel format.
     _sendSetPixelFormat();
@@ -66,48 +86,89 @@ class RfbClient {
     unawaited(_messageLoop());
   }
 
+  /// Writes to the socket if there is one. Input can arrive before the
+  /// connection is established and after it is gone.
+  void _send(List<int> data) {
+    final socket = _socket;
+    if (_closed || socket == null) return;
+    try {
+      socket.add(data);
+    } catch (_) {
+      // The peer is gone; the message loop reports the disconnect.
+    }
+  }
+
+  void _release() {
+    _socket?.destroy();
+    _reader?.dispose();
+  }
+
+  /// Reads a length-prefixed text field.
+  Future<String> _readText() async {
+    final length = _readU32(await _reader!.read(4));
+    if (length > _maxTextBytes) {
+      throw RfbException('Server sent an oversized message ($length bytes)');
+    }
+    return utf8.decode(await _reader!.read(length), allowMalformed: true);
+  }
+
+  void _setDesktopSize(int width, int height) {
+    if (width * height > _maxDesktopPixels) {
+      throw RfbException('Unsupported desktop size ${width}x$height');
+    }
+    _width = width;
+    _height = height;
+    onDesktopResize(width, height);
+  }
+
   Future<String> _readVersion() async {
     final bytes = await _reader!.read(12);
     return latin1.decode(bytes);
   }
 
-  Future<void> _authenticate(String version, String password) async {
+  /// The minor version of RFB 3 to speak: the server's own if it is older than
+  /// 3.8. Anything that isn't 3.7 or 3.8 and newer counts as 3.3.
+  static int _negotiateMinor(String version) {
     final major = int.tryParse(version.substring(4, 7)) ?? 3;
     final minor = int.tryParse(version.substring(8, 11)) ?? 8;
+    if (major > 3 || minor >= 8) return 8;
+    return minor == 7 ? 7 : 3;
+  }
 
-    if (major == 3 && minor >= 7) {
+  Future<void> _authenticate(int minor, String password) async {
+    if (minor >= 7) {
       final count = (await _reader!.read(1))[0];
       if (count == 0) {
-        final reasonLen = _readU32(await _reader!.read(4));
-        final reason = utf8.decode(await _reader!.read(reasonLen));
+        final reason = await _readText();
         throw RfbException(reason.isEmpty ? 'Authentication failed' : reason);
       }
       final types = await _reader!.read(count);
       if (types.contains(1)) {
-        _socket!.add([1]);
+        _send([1]);
+        // Older versions only confirm logins with a password.
+        if (minor >= 8) await _readSecurityResult(minor);
       } else if (types.contains(2)) {
-        _socket!.add([2]);
-        await _vncAuth(password);
+        _send([2]);
+        await _vncAuth(minor, password);
       } else {
         throw RfbException('Server offered no supported authentication method');
       }
     } else {
       final type = _readU32(await _reader!.read(4));
       if (type == 0) {
-        final reasonLen = _readU32(await _reader!.read(4));
-        final reason = utf8.decode(await _reader!.read(reasonLen));
+        final reason = await _readText();
         throw RfbException(reason.isEmpty ? 'Authentication failed' : reason);
       } else if (type == 1) {
         // None.
       } else if (type == 2) {
-        await _vncAuth(password);
+        await _vncAuth(minor, password);
       } else {
         throw RfbException('Unsupported security type $type');
       }
     }
   }
 
-  Future<void> _vncAuth(String password) async {
+  Future<void> _vncAuth(int minor, String password) async {
     final challenge = await _reader!.read(16);
     final key = _vncKey(password);
     // Triple DES with three identical keys is equivalent to single DES, which
@@ -122,22 +183,31 @@ class RfbClient {
     for (var block = 0; block < 2; block++) {
       engine.processBlock(challenge, block * 8, response, block * 8);
     }
-    _socket!.add(response);
+    _send(response);
 
+    await _readSecurityResult(minor);
+  }
+
+  Future<void> _readSecurityResult(int minor) async {
     final result = _readU32(await _reader!.read(4));
-    if (result != 0) {
-      throw RfbException('VNC authentication failed');
+    if (result == 0) return;
+    var reason = '';
+    if (minor >= 8) {
+      try {
+        reason = await _readText();
+      } catch (_) {}
     }
+    throw RfbException(reason.isEmpty ? 'VNC authentication failed' : reason);
   }
 
   Future<void> _readServerInit() async {
     final header = await _reader!.read(20);
-    _width = (header[0] << 8) | header[1];
-    _height = (header[2] << 8) | header[3];
-    onDesktopResize(_width, _height);
+    _setDesktopSize(
+      (header[0] << 8) | header[1],
+      (header[2] << 8) | header[3],
+    );
 
-    final nameLen = _readU32(await _reader!.read(4));
-    await _reader!.read(nameLen);
+    await _readText(); // desktop name
   }
 
   void _sendSetPixelFormat() {
@@ -151,7 +221,7 @@ class RfbClient {
     msg.add([0, 255]); // blue max
     msg.add([0, 8, 16]); // red, green, blue shifts
     msg.add([0, 0, 0]); // padding
-    _socket!.add(msg.takeBytes());
+    _send(msg.takeBytes());
   }
 
   void _sendSetEncodings(List<int> encodings) {
@@ -162,7 +232,7 @@ class RfbClient {
     for (final e in encodings) {
       msg.add([(e >> 24) & 0xFF, (e >> 16) & 0xFF, (e >> 8) & 0xFF, e & 0xFF]);
     }
-    _socket!.add(msg.takeBytes());
+    _send(msg.takeBytes());
   }
 
   void _requestUpdate({
@@ -187,7 +257,7 @@ class RfbClient {
     msg[7] = rw & 0xFF;
     msg[8] = (rh >> 8) & 0xFF;
     msg[9] = rh & 0xFF;
-    _socket!.add(msg);
+    _send(msg);
   }
 
   Future<void> _messageLoop() async {
@@ -215,6 +285,7 @@ class RfbClient {
     } finally {
       if (!_closed) {
         _closed = true;
+        _release();
         onClosed();
       }
     }
@@ -231,6 +302,10 @@ class RfbClient {
       final h = _readU16(header.sublist(6, 8));
       final encoding = _readI32(header.sublist(8, 12));
 
+      if (encoding != -223 && w * h > math.max(_width * _height, 1)) {
+        throw RfbException('Server sent an oversized rectangle (${w}x$h)');
+      }
+
       if (encoding == 0) {
         final pixels = await _reader!.read(w * h * 4);
         _forceOpaque(pixels);
@@ -241,9 +316,7 @@ class RfbClient {
         final srcY = _readU16(src.sublist(2, 4));
         onFramebufferUpdate(x, y, w, h, readRegion(srcX, srcY, w, h));
       } else if (encoding == -223) {
-        onDesktopResize(w, h);
-        _width = w;
-        _height = h;
+        _setDesktopSize(w, h);
       } else if (encoding == -239) {
         // Cursor pseudo-encoding: pixels + bitmask.
         await _reader!.read(w * h * 4);
@@ -265,12 +338,14 @@ class RfbClient {
   Future<void> _readServerCutText() async {
     await _reader!.read(3); // padding
     final len = _readU32(await _reader!.read(4));
+    if (len > _maxClipboardBytes) {
+      throw RfbException('Server sent an oversized clipboard ($len bytes)');
+    }
     final bytes = await _reader!.read(len);
     onClipboard(utf8.decode(bytes, allowMalformed: true));
   }
 
   void sendKey(int keysym, bool down) {
-    if (_closed) return;
     final msg = Uint8List(8);
     msg[0] = 4; // KeyEvent
     msg[1] = down ? 1 : 0;
@@ -278,11 +353,10 @@ class RfbClient {
     msg[5] = (keysym >> 16) & 0xFF;
     msg[6] = (keysym >> 8) & 0xFF;
     msg[7] = keysym & 0xFF;
-    _socket!.add(msg);
+    _send(msg);
   }
 
   void sendPointer(int mask, int x, int y) {
-    if (_closed) return;
     final msg = Uint8List(6);
     msg[0] = 5; // PointerEvent
     msg[1] = mask & 0xFF;
@@ -290,11 +364,10 @@ class RfbClient {
     msg[3] = x & 0xFF;
     msg[4] = (y >> 8) & 0xFF;
     msg[5] = y & 0xFF;
-    _socket!.add(msg);
+    _send(msg);
   }
 
   void sendClipboard(String text) {
-    if (_closed) return;
     final bytes = utf8.encode(text);
     final msg = BytesBuilder();
     msg.addByte(6); // ClientCutText
@@ -306,14 +379,13 @@ class RfbClient {
       bytes.length & 0xFF,
     ]);
     msg.add(bytes);
-    _socket!.add(msg.takeBytes());
+    _send(msg.takeBytes());
   }
 
   void close() {
     if (_closed) return;
     _closed = true;
-    _socket?.destroy();
-    _reader?.dispose();
+    _release();
     onClosed();
   }
 
@@ -360,11 +432,16 @@ class RfbException implements Exception {
 }
 
 /// Buffers socket bytes and provides exact-length reads.
+///
+/// Received chunks are queued as they are and copied once, into the result, so
+/// large framebuffer updates neither get boxed nor shifted around.
 class _ByteReader {
   _ByteReader(Stream<Uint8List> stream) {
     _subscription = stream.listen(
       (data) {
-        _buffer.addAll(data);
+        if (data.isEmpty) return;
+        _chunks.add(data);
+        _available += data.length;
         _pump();
       },
       onDone: () => _fail(StateError('Connection closed')),
@@ -373,61 +450,68 @@ class _ByteReader {
     );
   }
 
-  final List<int> _buffer = [];
+  final Queue<Uint8List> _chunks = Queue();
+
+  /// Bytes already consumed from the first chunk.
+  int _offset = 0;
+  int _available = 0;
+
   late final StreamSubscription<Uint8List> _subscription;
-  final List<_PendingRead> _pending = [];
+  final Queue<_PendingRead> _pending = Queue();
   Object? _error;
-  bool _done = false;
 
   Future<Uint8List> read(int length) {
     if (length == 0) return Future.value(Uint8List(0));
-    if (_error != null) return Future.error(_error!);
-    if (_buffer.length >= length) {
-      final result = Uint8List.fromList(_buffer.sublist(0, length));
-      _buffer.removeRange(0, length);
-      return Future.value(result);
+    // Data that arrived before the connection ended is still valid, e.g. the
+    // reason for a rejected login.
+    if (_pending.isEmpty && _available >= length) {
+      return Future.value(_take(length));
     }
-    if (_done) return Future.error(StateError('Connection closed'));
+    final error = _error;
+    if (error != null) return Future.error(error);
     final completer = Completer<Uint8List>();
     _pending.add(_PendingRead(length, completer));
     return completer.future;
   }
 
-  void _pump() {
-    while (_pending.isNotEmpty && _buffer.length >= _pending.first.length) {
-      final pending = _pending.removeAt(0);
-      final result = Uint8List.fromList(_buffer.sublist(0, pending.length));
-      _buffer.removeRange(0, pending.length);
-      pending.completer.complete(result);
-    }
-    if (_error != null && _pending.isNotEmpty) {
-      final error = _error!;
-      for (final pending in _pending) {
-        if (!pending.completer.isCompleted) {
-          pending.completer.completeError(error);
-        }
+  Uint8List _take(int length) {
+    final result = Uint8List(length);
+    var filled = 0;
+    while (filled < length) {
+      final chunk = _chunks.first;
+      final count = math.min(chunk.length - _offset, length - filled);
+      result.setRange(filled, filled + count, chunk, _offset);
+      filled += count;
+      _offset += count;
+      if (_offset == chunk.length) {
+        _chunks.removeFirst();
+        _offset = 0;
       }
-      _pending.clear();
+    }
+    _available -= length;
+    return result;
+  }
+
+  void _pump() {
+    while (_pending.isNotEmpty && _available >= _pending.first.length) {
+      final pending = _pending.removeFirst();
+      pending.completer.complete(_take(pending.length));
     }
   }
 
   void _fail(Object error) {
-    _done = true;
-    if (_pending.isEmpty) {
-      _error = error;
-      return;
+    _error ??= error;
+    while (_pending.isNotEmpty) {
+      _pending.removeFirst().completer.completeError(error);
     }
-    for (final pending in _pending) {
-      if (!pending.completer.isCompleted) {
-        pending.completer.completeError(error);
-      }
-    }
-    _pending.clear();
-    _error = error;
   }
 
   void dispose() {
     _subscription.cancel();
+    _fail(StateError('Connection closed'));
+    _chunks.clear();
+    _available = 0;
+    _offset = 0;
   }
 }
 
