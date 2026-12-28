@@ -60,6 +60,9 @@ class UpdateService {
 
   UpdateService({http.Client? client}) : _client = client ?? http.Client();
 
+  /// Closes the underlying HTTP client, aborting any request in flight.
+  void close() => _client.close();
+
   /// Candidate `/api/version` URLs, preferring the user's configured sync
   /// server but always falling back to the official one.
   List<String> versionEndpoints({
