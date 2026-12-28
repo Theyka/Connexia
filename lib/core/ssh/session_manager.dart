@@ -54,6 +54,9 @@ class TerminalSession extends ChangeNotifier {
   final String id;
   final HostConnectionRequest request;
 
+  /// Id of the session this one took over from when it was reconnected.
+  final String? replacesId;
+
   String label;
 
   final Terminal terminal;
@@ -70,6 +73,15 @@ class TerminalSession extends ChangeNotifier {
   DateTime? connectedAt;
 
   Completer<bool>? pendingVerification;
+
+  /// Aborts the SSH connection attempt currently in flight, if any.
+  Completer<void>? _connectCancel;
+
+  void _cancelConnect() {
+    final cancel = _connectCancel;
+    _connectCancel = null;
+    if (cancel != null && !cancel.isCompleted) cancel.complete();
+  }
   SSHClient? client;
   SSHSession? shell;
   TelnetConnection? telnet;
@@ -124,6 +136,7 @@ class TerminalSession extends ChangeNotifier {
 
   TerminalSession({
     required this.id,
+    this.replacesId,
     required this.request,
     required this.terminal,
     required this.controller,
@@ -137,6 +150,14 @@ class TerminalSession extends ChangeNotifier {
     autoRetry = false;
     nextRetryAt = null;
     clearOutputBuffers();
+    // A connection attempt waiting for the user's host-key decision would
+    // otherwise stay suspended forever and keep its connect slot occupied.
+    final verification = pendingVerification;
+    pendingVerification = null;
+    if (verification != null && !verification.isCompleted) {
+      verification.complete(false);
+    }
+    _cancelConnect();
     _stdoutSub?.cancel();
     _stderrSub?.cancel();
     client?.close();
@@ -154,6 +175,9 @@ class SessionManager extends ChangeNotifier {
 
   final List<TerminalSession> _sessions = [];
   List<TerminalSession> get sessions => List.unmodifiable(_sessions);
+
+  /// Called when [reconnect] swaps a session for a new one with another id.
+  void Function(String oldId, String newId)? onSessionReplaced;
 
   int _sessionCounter = 0;
 
@@ -184,7 +208,7 @@ class SessionManager extends ChangeNotifier {
     _pumpConnectQueue();
     await gate.future;
     try {
-      await _connect(session);
+      if (!session.isClosed) await _connect(session);
     } finally {
       _connectingCount--;
       _pumpConnectQueue();
@@ -338,6 +362,8 @@ class SessionManager extends ChangeNotifier {
       return;
     }
 
+    final cancel = Completer<void>();
+    session._connectCancel = cancel;
     try {
       final keyMaterial = await _loadKeyMaterial(session);
       writeDebugLog(
@@ -356,10 +382,15 @@ class SessionManager extends ChangeNotifier {
                 _verifyHostKey(session, type, fingerprint),
             terminalWidth: session.terminal.viewWidth,
             terminalHeight: session.terminal.viewHeight,
+            cancel: cancel,
           )
           .timeout(
             const Duration(seconds: 120),
-            onTimeout: () => throw TimeoutException('Connection timed out'),
+            onTimeout: () {
+              // Close the abandoned attempt instead of leaking its socket.
+              if (!cancel.isCompleted) cancel.complete();
+              throw TimeoutException('Connection timed out');
+            },
           );
       writeDebugLog(
         'connect ready ${session.request.address} '
@@ -392,6 +423,7 @@ class SessionManager extends ChangeNotifier {
         '${DateTime.now().difference(startedAt).inMilliseconds}ms',
       );
       await _logConnect(session);
+      if (session.isClosed) return;
       _bumpLastConnected(session);
       _wire(session);
       notifyListeners();
@@ -416,6 +448,10 @@ class SessionManager extends ChangeNotifier {
       notifyListeners();
 
       if (session.autoRetry) _scheduleAutoRetry(session);
+    } finally {
+      if (identical(session._connectCancel, cancel)) {
+        session._connectCancel = null;
+      }
     }
   }
 
@@ -451,6 +487,7 @@ class SessionManager extends ChangeNotifier {
         '${DateTime.now().difference(startedAt).inMilliseconds}ms',
       );
       await _logConnect(session);
+      if (session.isClosed) return;
       _bumpLastConnected(session);
       _wireTelnet(session);
       notifyListeners();
@@ -479,14 +516,16 @@ class SessionManager extends ChangeNotifier {
       _scheduleOutputFlush(session);
     });
 
-    conn.done.then((_) {
+    void onEnded([Object? _]) {
       if (session.isClosed || !identical(session.telnet, conn)) return;
       session.telnet = null;
       session.status = SessionStatus.disconnected;
       _logDisconnect(session);
       notifyListeners();
       _scheduleAutoRetry(session);
-    });
+    }
+
+    conn.done.then(onEnded, onError: onEnded);
   }
 
   void _writeToSession(TerminalSession session, String data) {
@@ -567,6 +606,9 @@ class SessionManager extends ChangeNotifier {
       }
     }
 
+    // Closed while the known-hosts lookup was running: nobody is left to ask.
+    if (session.isClosed) return false;
+
     session.acceptedKeyType = type;
     session.acceptedFingerprint = fingerprint;
     session.status = SessionStatus.verifyingHostKey;
@@ -641,19 +683,21 @@ class SessionManager extends ChangeNotifier {
 
     session._stdoutSub?.cancel();
     session._stderrSub?.cancel();
+    // Transport errors also surface through `shell.done`, which ends the
+    // session below.
     session._stdoutSub = shell.stdout.listen((bytes) {
       if (session.isClosed) return;
       session.outputBuffer.addAll(bytes);
       _scheduleOutputFlush(session);
-    });
+    }, onError: (_) {});
 
     session._stderrSub = shell.stderr.listen((bytes) {
       if (session.isClosed) return;
       session.errorBuffer.addAll(bytes);
       _scheduleOutputFlush(session);
-    });
+    }, onError: (_) {});
 
-    shell.done.then((_) {
+    void onEnded([Object? _]) {
       if (session.isClosed || !identical(session.shell, shell)) return;
       session.shell = null;
       session.client?.close();
@@ -662,7 +706,9 @@ class SessionManager extends ChangeNotifier {
       _logDisconnect(session);
       notifyListeners();
       _scheduleAutoRetry(session);
-    });
+    }
+
+    shell.done.then(onEnded, onError: onEnded);
   }
 
   static const int _maxOutputFlushBytes = 32 * 1024;
@@ -789,10 +835,16 @@ class SessionManager extends ChangeNotifier {
     }
   }
 
+  static const Duration _detectTimeout = Duration(seconds: 15);
+
   Future<String> _runDetectCommand(SSHClient client, String command) async {
     final exec = await client.execute(command);
-    final chunks = await exec.stdout.toList();
-    exec.close();
+    final List<Uint8List> chunks;
+    try {
+      chunks = await exec.stdout.toList().timeout(_detectTimeout);
+    } finally {
+      exec.close();
+    }
     final output = Uint8List.fromList([for (final chunk in chunks) ...chunk]);
     return utf8.decode(output, allowMalformed: true);
   }
@@ -919,28 +971,44 @@ class SessionManager extends ChangeNotifier {
     return null;
   }
 
+  bool _disposed = false;
+
+  /// Connection attempts and socket callbacks can finish after the manager was
+  /// disposed; notifying then would throw.
+  @override
+  void notifyListeners() {
+    if (_disposed) return;
+    super.notifyListeners();
+  }
+
   @override
   void dispose() {
     for (final session in List.of(_sessions)) {
       closeSession(session);
     }
+    _disposed = true;
     super.dispose();
   }
 
   void reconnect(TerminalSession session) {
     final index = _sessions.indexWhere((s) => s.id == session.id);
+    // The tab may have been closed since the action was offered.
+    if (index < 0) return;
     final request = session.request;
+    if (session.logId != null) _logDisconnect(session);
     _sessions.removeAt(index);
+    _ptyResizeTimers.remove(session.id)?.cancel();
     session.disposeSession();
 
     final controller = TerminalController();
     final terminal = Terminal(maxLines: _scrollbackLines);
     final fresh = TerminalSession(
-      id: '${DateTime.now().microsecondsSinceEpoch}',
+      id: '${DateTime.now().microsecondsSinceEpoch}-${_sessionCounter++}',
       request: request,
       terminal: terminal,
       controller: controller,
-    );
+      replacesId: session.id,
+    )..label = session.label;
 
     terminal.onOutput = (data) => _writeToSession(fresh, data);
     terminal.onResize = (width, height, pixelWidth, pixelHeight) =>
@@ -948,6 +1016,7 @@ class SessionManager extends ChangeNotifier {
 
     _sessions.insert(index, fresh);
     activeSessionId = fresh.id;
+    onSessionReplaced?.call(session.id, fresh.id);
     notifyListeners();
     _throttledConnect(fresh);
   }
