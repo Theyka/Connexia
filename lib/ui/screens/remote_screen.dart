@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -10,10 +9,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/host_protocol.dart';
 import '../../core/remote/key_mapping.dart';
 import '../../core/remote/remote_session.dart';
+import '../state/nav.dart';
 import '../state/providers.dart';
 import '../theme/app_colors.dart';
 import '../utils/clipboard.dart';
 import '../utils/context_menu.dart';
+import '../widgets/snippets_sidebar.dart';
 
 class RemoteScreen extends ConsumerWidget {
   const RemoteScreen({super.key});
@@ -82,7 +83,7 @@ IconData _protocolIcon(HostProtocol protocol) => switch (protocol) {
   HostProtocol.ssh => Icons.terminal,
 };
 
-class _RemoteViewport extends StatefulWidget {
+class _RemoteViewport extends ConsumerStatefulWidget {
   const _RemoteViewport({
     super.key,
     required this.session,
@@ -97,14 +98,19 @@ class _RemoteViewport extends StatefulWidget {
   final void Function(int width, int height) onResize;
 
   @override
-  State<_RemoteViewport> createState() => _RemoteViewportState();
+  ConsumerState<_RemoteViewport> createState() => _RemoteViewportState();
 }
 
-class _RemoteViewportState extends State<_RemoteViewport> {
+class _RemoteViewportState extends ConsumerState<_RemoteViewport>
+    with SnippetEditorHost {
   final FocusNode _focusNode = FocusNode();
   int _buttons = 0;
   bool _keyboardLocked = false;
+  bool _nativeLocked = false;
   bool _typeTextOpen = false;
+
+  /// System keys from the Windows runner that are down on the remote host.
+  final Set<LogicalKeyboardKey> _heldSystemKeys = {};
 
   /// Accumulated two-finger scroll distance, in logical pixels.
   double _scrollAccum = 0;
@@ -120,11 +126,25 @@ class _RemoteViewportState extends State<_RemoteViewport> {
   Offset? _lastFocalLocal;
 
   @override
+  void initState() {
+    super.initState();
+    _focusNode.addListener(_syncNativeKeyboardLock);
+    widget.session.addListener(_syncNativeKeyboardLock);
+    ref.listenManual(appSectionProvider, (_, _) => _syncNativeKeyboardLock());
+  }
+
+  @override
+  void didUpdateWidget(_RemoteViewport oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(oldWidget.session, widget.session)) return;
+    oldWidget.session.removeListener(_syncNativeKeyboardLock);
+    widget.session.addListener(_syncNativeKeyboardLock);
+  }
+
+  @override
   void dispose() {
-    if (_keyboardLocked) {
-      _keyboardLocked = false;
-      unawaited(_setNativeKeyboardLock(false));
-    }
+    _setNativeKeyboardLock(false);
+    widget.session.removeListener(_syncNativeKeyboardLock);
     _focusNode.dispose();
     super.dispose();
   }
@@ -164,6 +184,10 @@ class _RemoteViewportState extends State<_RemoteViewport> {
     if (buttons & kMiddleMouseButton != 0) mask |= 4;
     return mask;
   }
+
+  bool get _isApple =>
+      defaultTargetPlatform == TargetPlatform.macOS ||
+      defaultTargetPlatform == TargetPlatform.iOS;
 
   /// Touch devices get a trackpad-style gesture layer instead of the raw
   /// mouse listener: tap = left click, hold = right click, one-finger drag =
@@ -389,7 +413,7 @@ class _RemoteViewportState extends State<_RemoteViewport> {
   /// the remote's Control modifier (⌘C → Ctrl+C, …), so map the Command key
   /// events to Control before translating to protocol scancodes/keysyms.
   LogicalKeyboardKey _remoteKey(LogicalKeyboardKey key, bool locked) {
-    if (!locked) return key;
+    if (!locked || !_isApple) return key;
     if (key == LogicalKeyboardKey.metaLeft) {
       return LogicalKeyboardKey.controlLeft;
     }
@@ -406,7 +430,21 @@ class _RemoteViewportState extends State<_RemoteViewport> {
   void _toggleKeyboardLock() {
     setState(() => _keyboardLocked = !_keyboardLocked);
     if (_keyboardLocked) _focusNode.requestFocus();
-    unawaited(_setNativeKeyboardLock(_keyboardLocked));
+    _syncNativeKeyboardLock();
+  }
+
+  void _typeSnippet(String text) {
+    if (_session.status != RemoteStatus.connected) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('The remote session is not connected'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+    _focusNode.requestFocus();
+    unawaited(_session.typeTextPaced(text));
   }
 
   void _toggleTypeText() {
@@ -419,16 +457,65 @@ class _RemoteViewportState extends State<_RemoteViewport> {
     _focusNode.requestFocus();
   }
 
-  /// On macOS the system menu's key equivalents (⌘Q, ⌘W, ⌘H, …) are handled
-  /// by AppKit before Flutter sees the event. Tell the native window to clear
-  /// them while locked so those keys reach the remote host instead of the Mac.
-  Future<void> _setNativeKeyboardLock(bool locked) async {
-    if (!Platform.isMacOS) return;
-    try {
-      await _keyboardChannel.invokeMethod('setLocked', locked);
-    } catch (_) {
-      // The channel is only present on macOS; ignore everywhere else.
+  /// Some shortcuts never reach Flutter because the system handles them first:
+  /// menu key equivalents on macOS (⌘Q, ⌘W, ⌘H, …), and the Windows key,
+  /// Alt+Tab, Ctrl+Shift+Esc and similar on Windows. While locked, the native
+  /// window keeps the system from acting on them.
+  ///
+  /// On Windows they are taken from the whole system, so this is limited to
+  /// when the remote desktop really has the keyboard.
+  void _syncNativeKeyboardLock() {
+    _setNativeKeyboardLock(switch (defaultTargetPlatform) {
+      TargetPlatform.macOS => _keyboardLocked,
+      TargetPlatform.windows =>
+        _keyboardLocked &&
+            _focusNode.hasFocus &&
+            _session.status == RemoteStatus.connected &&
+            ref.read(appSectionProvider) == AppSection.remotes,
+      _ => false,
+    });
+  }
+
+  void _setNativeKeyboardLock(bool locked) {
+    if (locked == _nativeLocked) return;
+    _nativeLocked = locked;
+    if (locked) {
+      _keyboardChannel.setMethodCallHandler(_onNativeCall);
+    } else {
+      _keyboardChannel.setMethodCallHandler(null);
+      for (final key in _heldSystemKeys) {
+        _session.sendKey(mapKey(key), false);
+      }
+      _heldSystemKeys.clear();
     }
+    unawaited(
+      _keyboardChannel
+          .invokeMethod<void>('setLocked', locked)
+          .catchError((Object _) {}),
+    );
+  }
+
+  static const _systemKeys = {
+    0x09: LogicalKeyboardKey.tab,
+    0x1B: LogicalKeyboardKey.escape,
+    0x5B: LogicalKeyboardKey.metaLeft,
+    0x5C: LogicalKeyboardKey.metaRight,
+    0x73: LogicalKeyboardKey.f4,
+  };
+
+  /// A key the Windows runner held back from the system.
+  Future<void> _onNativeCall(MethodCall call) async {
+    if (call.method != 'systemKey') return;
+    final arguments = call.arguments as Map;
+    final key = _systemKeys[arguments['key']];
+    if (key == null) return;
+    final down = arguments['down'] == true;
+    if (down) {
+      _heldSystemKeys.add(key);
+    } else if (!_heldSystemKeys.remove(key)) {
+      return;
+    }
+    _session.sendKey(mapKey(key), down);
   }
 
   Future<void> _pasteFromClipboard() async {
@@ -441,7 +528,8 @@ class _RemoteViewportState extends State<_RemoteViewport> {
   @override
   Widget build(BuildContext context) {
     final session = _session;
-    return Container(
+    final snippetEditor = watchSnippetEditor(AppSection.remotes);
+    final viewport = Container(
       color: AppColors.terminalBackground,
       child: Column(
         children: [
@@ -453,6 +541,10 @@ class _RemoteViewportState extends State<_RemoteViewport> {
               typeTextOpen: _typeTextOpen,
               onToggleKeyboardLock: _toggleKeyboardLock,
               onToggleTypeText: _toggleTypeText,
+              onCtrlAltDel: () {
+                session.sendCtrlAltDel();
+                _focusNode.requestFocus();
+              },
               onClose: widget.onClose,
               onResize: widget.onResize,
             ),
@@ -523,6 +615,37 @@ class _RemoteViewportState extends State<_RemoteViewport> {
           ),
         ],
       ),
+    );
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: viewport),
+              if (ref.watch(terminalSnippetsOpenProvider))
+                SnippetsSidebar(
+                  actions: [
+                    SnippetAction(
+                      icon: Icons.keyboard_outlined,
+                      label: 'Type',
+                      tooltip: 'Type on the remote host',
+                      onSelected: (snippet) => _typeSnippet(snippet.command),
+                    ),
+                    SnippetAction(
+                      icon: Icons.keyboard_return,
+                      label: 'Type and press Enter',
+                      tooltip: 'Type on the remote host and press Enter',
+                      onSelected: (snippet) =>
+                          _typeSnippet('${snippet.command}\n'),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+        ...?snippetEditor,
+      ],
     );
   }
 }
@@ -869,6 +992,7 @@ class _RemoteToolbar extends StatelessWidget {
     required this.typeTextOpen,
     required this.onToggleKeyboardLock,
     required this.onToggleTypeText,
+    required this.onCtrlAltDel,
     required this.onClose,
     required this.onResize,
   });
@@ -878,12 +1002,18 @@ class _RemoteToolbar extends StatelessWidget {
   final bool typeTextOpen;
   final VoidCallback onToggleKeyboardLock;
   final VoidCallback onToggleTypeText;
+  final VoidCallback onCtrlAltDel;
   final VoidCallback onClose;
   final void Function(int width, int height) onResize;
 
   @override
   Widget build(BuildContext context) {
     final connected = session.status == RemoteStatus.connected;
+    final systemKeys = switch (defaultTargetPlatform) {
+      TargetPlatform.macOS || TargetPlatform.iOS => 'Command',
+      TargetPlatform.windows => 'Windows key, Alt+Tab',
+      _ => 'System',
+    };
     return Container(
       height: 44,
       padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -946,16 +1076,24 @@ class _RemoteToolbar extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           _ToolbarButton(
+            icon: Icons.security_outlined,
+            tooltip: 'Send Ctrl+Alt+Del',
+            onPressed: connected ? onCtrlAltDel : null,
+          ),
+          const SizedBox(width: 8),
+          _ToolbarButton(
             icon: keyboardLocked
                 ? Icons.keyboard_hide_outlined
                 : Icons.keyboard_outlined,
             tooltip: keyboardLocked
-                ? 'Keyboard locked — Command and other shortcuts go to the '
-                      'remote host. Click to release.'
-                : 'Keyboard active. Command shortcuts work locally; click to '
-                      'lock everything to the remote host.',
+                ? 'Keyboard locked — $systemKeys and other shortcuts go to '
+                      'the remote host. Click to release.'
+                : 'Keyboard active. $systemKeys shortcuts work locally; click '
+                      'to lock everything to the remote host.',
             active: keyboardLocked,
-            onPressed: connected ? onToggleKeyboardLock : null,
+            onPressed: connected || keyboardLocked
+                ? onToggleKeyboardLock
+                : null,
           ),
           _ToolbarButton(
             icon: Icons.close,
