@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/db/database.dart';
 import '../../core/host_protocol.dart';
 import '../../core/ssh/session_manager.dart';
+import '../../core/sync/team_controller.dart';
 import '../state/connection_helpers.dart';
 import '../state/providers.dart';
 import '../theme/app_colors.dart';
@@ -105,6 +106,7 @@ class _QuickConnectSheetState extends ConsumerState<QuickConnectSheet> {
       await db.upsertHost(
         HostsCompanion.insert(
           id: DateTime.now().microsecondsSinceEpoch.toString(),
+          workspaceId: drift.Value(ref.read(activeWorkspaceIdProvider)),
           name: request.displayName,
           address: request.address,
           username: request.username,
