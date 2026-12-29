@@ -60,8 +60,10 @@ type authData struct {
 }
 
 var templateFuncs = template.FuncMap{
-	"icon": icon,
-	"shot": func(name, alt string) template.HTML { return shot(staticFS, name, alt) },
+	"icon":      icon,
+	"logo":      logo,
+	"demoHosts": func() []demoHost { return demoHosts },
+	"shot":      func(name, alt string) template.HTML { return shot(staticFS, name, alt) },
 }
 
 func icon(name string, classes ...string) template.HTML {

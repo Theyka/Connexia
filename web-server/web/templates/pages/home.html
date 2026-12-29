@@ -50,75 +50,7 @@
     <div class="lp-stage">
       <div class="lp-container">
         <div class="lp-shot">
-          <div class="lp-win app-dark" role="img" aria-label="The Connexia app showing host groups and hosts">
-            <div class="lp-win-bar">Connexia <small><i class="lp-dot"></i>Synced just now</small></div>
-            <div class="lp-win-body">
-              <div class="lp-side">
-                <span class="on">{{icon "server"}}Hosts</span>
-                <span>{{icon "chart"}}Metrics</span>
-                <span>{{icon "key"}}Keys</span>
-                <span>{{icon "tunnel"}}Tunnels</span>
-                <span>{{icon "code"}}Snippets</span>
-                <span>{{icon "shield"}}Known hosts</span>
-                <span>{{icon "list"}}Logs</span>
-                <span>{{icon "users"}}Teams</span>
-              </div>
-              <div class="lp-app">
-                <div class="lp-toolbar">
-                  <span class="lp-search">{{icon "search"}}Search hosts, groups, addresses, tags…</span>
-                  <span class="lp-newbtn">{{icon "plus"}}New host</span>
-                </div>
-                <h6>Groups</h6>
-                <div class="lp-tiles">
-                <div class="lp-tile">
-                  <span class="lp-badge-ic" style="--c:#3ddc97">{{icon "folder"}}</span>
-                  <div><b>Production</b><small>12 hosts</small></div>
-                </div>
-                <div class="lp-tile">
-                  <span class="lp-badge-ic" style="--c:#5b9df7">{{icon "folder"}}</span>
-                  <div><b>Staging</b><small>5 hosts</small></div>
-                </div>
-                <div class="lp-tile">
-                  <span class="lp-badge-ic" style="--c:#f5b841">{{icon "folder"}}</span>
-                  <div><b>Databases</b><small>4 hosts</small></div>
-                </div>
-                </div>
-                <h6>Hosts</h6>
-                <div class="lp-tiles">
-                <div class="lp-tile sel">
-                  <span class="lp-badge-ic" style="--c:#3ddc97">W</span>
-                  <div><b>web-01</b><small>deploy@10.0.1.21</small></div>
-                  <i class="lp-dot"></i>
-                </div>
-                <div class="lp-tile">
-                  <span class="lp-badge-ic" style="--c:#3ddc97">A</span>
-                  <div><b>api-gateway</b><small>deploy@10.0.1.10</small></div>
-                  <i class="lp-dot"></i>
-                </div>
-                <div class="lp-tile">
-                  <span class="lp-badge-ic" style="--c:#f5b841">D</span>
-                  <div><b>db-primary</b><small>admin@10.0.2.5</small></div>
-                  <i class="lp-dot"></i>
-                </div>
-                <div class="lp-tile">
-                  <span class="lp-badge-ic" style="--c:#5b9df7">S</span>
-                  <div><b>staging-api</b><small>deploy@10.0.9.8</small></div>
-                  <i class="lp-dot off"></i>
-                </div>
-                <div class="lp-tile">
-                  <span class="lp-badge-ic" style="--c:#c792ea">F</span>
-                  <div><b>opnsense-fw</b><small>root@10.0.0.1</small></div>
-                  <i class="lp-dot"></i>
-                </div>
-                <div class="lp-tile">
-                  <span class="lp-badge-ic" style="--c:#f0645c">B</span>
-                  <div><b>backup-nas</b><small>admin@10.0.3.40</small></div>
-                  <i class="lp-dot"></i>
-                </div>
-                </div>
-              </div>
-            </div>
-          </div>
+          {{template "appWindow"}}
         </div>
       </div>
     </div>
@@ -182,7 +114,7 @@
           <h3>A terminal that keeps up</h3>
           <p>Tabs for every session, snippets you can send with one click, and quick reconnects when the network drops.</p>
           <div class="lp-vis app-dark lp-term">
-            <div class="lp-tabs"><span class="on"><i class="lp-dot"></i>web-01</span><span><i class="lp-dot"></i>db-primary</span></div>
+            <div class="lp-tabs"><span class="on">{{logo "ubuntu"}}web-01</span><span>{{logo "redhat"}}db-primary<i class="lp-new"></i></span></div>
             <div><span class="p">deploy@web-01</span>:~$ tail -f /var/log/app.log</div>
             <div class="d">13:04:21 INFO  GET /healthz 200 12ms</div>
             <div class="d">13:04:22 INFO  POST /api/v1/orders 201 34ms</div>
@@ -194,13 +126,12 @@
         <article class="lp-card lp-reveal">
           <h3>SFTP file manager</h3>
           <p>Browse, upload and download on any host without a second app.</p>
-          <div class="lp-vis">
-            <div class="lp-rows">
-              <div>{{icon "folder"}}<b>config</b></div>
-              <div>{{icon "list"}}<b>nginx.conf</b><span class="lp-chip">3.1 KB</span></div>
-              <div>{{icon "list"}}<b>app.tar.gz</b><span class="lp-chip">72%</span></div>
-            </div>
-            <div class="lp-prog"><i></i></div>
+          <div class="lp-vis lp-files">
+            <div class="lp-files-h"><span class="lp-ic sm" style="--c:#eb5522">{{logo "ubuntu"}}</span><div class="lp-ct"><b>web-01</b><small>/srv/app</small></div></div>
+            <div class="lp-files-row"><i></i>{{icon "folder"}}<b>config</b><small>2 items</small></div>
+            <div class="lp-files-row sel"><i>{{icon "check"}}</i>{{icon "file"}}<b>app.tar.gz</b><small>48.2 MB</small></div>
+            <div class="lp-files-row"><i></i>{{icon "file"}}<b>nginx.conf</b><small>3.1 KB</small></div>
+            <div class="lp-files-f"><small>1 selected</small><span class="lp-btn main">{{icon "download"}}Download</span></div>
           </div>
         </article>
 
@@ -222,12 +153,7 @@
           <h3>Hosts and groups</h3>
           <p>Nested groups, tags and instant search. Hosts can inherit their sign-in details from the group.</p>
           <div class="lp-vis">
-            <div class="lp-rows">
-              <div><i class="lp-dot"></i><b>web-01</b><small>deploy@10.0.1.21</small><span class="lp-chip lp-hide-s">production</span></div>
-              <div><i class="lp-dot"></i><b>db-primary</b><small>admin@10.0.2.5</small><span class="lp-chip lp-hide-s">databases</span></div>
-              <div><i class="lp-dot off"></i><b>staging-api</b><small>deploy@10.0.9.8</small><span class="lp-chip lp-hide-s">staging</span></div>
-              <div><i class="lp-dot"></i><b>opnsense-fw</b><small>root@10.0.0.1</small><span class="lp-chip lp-hide-s">network</span></div>
-            </div>
+            <div class="lp-rows lp-host-rows">{{range slice demoHosts 0 4}}{{template "appHostRow" .}}{{end}}</div>
           </div>
         </article>
 

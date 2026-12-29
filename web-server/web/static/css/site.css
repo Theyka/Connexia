@@ -123,18 +123,18 @@ its own stylesheets in css/dashboard/. */
 .app-dark,
 :root[data-theme="dark"] .app-dark {
   color-scheme: dark;
-  --card: #151821;
-  --line: #242833;
-  --track: #242833;
-  --bg: #0b0c10;
-  --bg2: #12141a;
-  --panel: #12141a;
-  --panel2: #151821;
-  --border: #242833;
-  --border2: #333947;
+  --card: #1d212c;
+  --line: #333947;
+  --track: #3a4152;
+  --bg: #12141a;
+  --bg2: #161922;
+  --panel: #161922;
+  --panel2: #1d212c;
+  --border: #333947;
+  --border2: #434a5b;
   --text: #eceef2;
   --muted: #a6acb8;
-  --faint: #878d9b;
+  --faint: #979dab;
   --accent-ink: #3ddc97;
   --accent-soft: rgba(61, 220, 151, 0.18);
   --accent-border: rgba(61, 220, 151, 0.34);

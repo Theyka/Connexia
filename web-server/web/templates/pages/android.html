@@ -14,24 +14,8 @@
     </div>
 
     <div class="lp-phones" role="img" aria-label="Connexia on a phone: a host list and an SSH terminal">
-      <div class="lp-phone app-dark">
-        <div class="lp-phone-h">Hosts</div>
-        <div class="lp-tile sel"><span class="lp-badge-ic" style="--c:#3ddc97">W</span><div><b>web-01</b><small>deploy@10.0.1.21</small></div><i class="lp-dot"></i></div>
-        <div class="lp-tile"><span class="lp-badge-ic" style="--c:#f5b841">D</span><div><b>db-primary</b><small>admin@10.0.2.5</small></div><i class="lp-dot"></i></div>
-        <div class="lp-tile"><span class="lp-badge-ic" style="--c:#5b9df7">B</span><div><b>win-build</b><small>RDP, 10.0.4.12</small></div><i class="lp-dot"></i></div>
-        <div class="lp-tile"><span class="lp-badge-ic" style="--c:#c792ea">P</span><div><b>lab-pi</b><small>VNC, 10.0.3.7</small></div><i class="lp-dot off"></i></div>
-      </div>
-      <div class="lp-phone app-dark">
-        <div class="lp-phone-h"><i class="lp-dot"></i>web-01</div>
-        <div class="lp-term">
-          <div><span class="p">deploy@web-01</span>:~$ uptime</div>
-          <div class="d">13:04 up 42 days, load 0.18</div>
-          <div><span class="p">deploy@web-01</span>:~$ df -h /</div>
-          <div class="d">/dev/sda1 80G 31G 46G 41%</div>
-          <div><span class="p">deploy@web-01</span>:~$ <span class="lp-caret"></span></div>
-        </div>
-        <div class="lp-keys"><span>Esc</span><span>Tab</span><span>Ctrl</span><span>Alt</span><span>Home</span></div>
-      </div>
+      {{template "appPhoneHosts"}}
+      {{template "appPhoneTerminal"}}
     </div>
   </section>
 

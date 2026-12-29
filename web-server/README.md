@@ -31,6 +31,7 @@ gateway/               Forwards /api/, including the web SSH WebSocket
 httpx/                 JSON responses
 web/                   Pages and their handlers
   pages.go             List of public pages
+  demo.go              Made-up hosts in the app previews (partials/app.html)
   templates/           HTML (partials/, pages/) and robots.txt, sitemap.xml
   static/              CSS, scripts, images; served from /assets/
 webssh/                SSH client for the browser; build.sh compiles it to WASM

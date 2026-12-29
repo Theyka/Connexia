@@ -1,0 +1,112 @@
+{{/* Previews of the app. They follow its real screens in lib/ui; the made-up hosts are in demo.go. */}}
+
+{{define "appHostCard"}}
+<div class="lp-hc">
+  <div class="lp-hc-top">
+    <span class="lp-ic" style="--c:{{.Color}}">{{logo .Icon}}</span>
+    <div class="lp-ct"><b>{{.Name}}</b><small>{{.Login}}</small></div>
+    <svg class="lp-star{{if .Favorite}} on{{end}}" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>
+  </div>
+  <div class="lp-hc-foot">
+    <span class="lp-proto">{{.Protocol}}</span><span class="lp-tag">{{.Tags}}</span>{{template "appHostState" .}}
+  </div>
+</div>
+{{end}}
+
+{{define "appHostState"}}{{if .Connected}}<span class="lp-on">Connected</span>{{else}}<span class="lp-seen">{{.Seen}}</span>{{end}}{{end}}
+
+{{define "appHostRow"}}
+<div>
+  <span class="lp-ic sm" style="--c:{{.Color}}">{{logo .Icon}}</span>
+  <div class="lp-ct"><b>{{.Name}}</b><small>{{.Login}}</small></div>
+  <span class="lp-proto lp-hide-s">{{.Protocol}}</span>
+  <span class="lp-state">{{template "appHostState" .}}</span>
+</div>
+{{end}}
+
+{{define "appWindow"}}
+<div class="lp-win app-dark" role="img" aria-label="The Connexia app with open sessions in tabs, host groups and hosts">
+  <div class="lp-side">
+    <div class="lp-side-brand"><span class="lp-side-mark">{{template "mark"}}</span>Connexia</div>
+    <span class="on">{{icon "server"}}Hosts<em>11</em></span>
+    <span>{{icon "folder"}}Files<em>3</em></span>
+    <span>{{icon "chart"}}Metrics</span>
+    <span>{{icon "tunnel"}}Tunnels<em>2</em></span>
+    <span>{{icon "code"}}Snippets</span>
+    <span>{{icon "key"}}Keys</span>
+    <span>{{icon "shield"}}Known hosts</span>
+    <span>{{icon "list"}}Logs</span>
+    <span>{{icon "users"}}Teams</span>
+    <span class="lp-side-end">{{icon "cloud"}}Synced just now</span>
+    <span>{{icon "settings"}}Settings</span>
+    <div class="lp-account">
+      <i>P</i>
+      <div class="lp-ct"><b>Platform team</b><small>3 members</small></div>
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 9 4-4 4 4M8 15l4 4 4-4"/></svg>
+    </div>
+  </div>
+  <div class="lp-main">
+    <div class="lp-top">
+      <div class="lp-tabs">
+        <span>{{logo "ubuntu"}}web-01</span>
+        <span>{{logo "redhat"}}db-primary<i class="lp-new"></i></span>
+        <span>{{logo "windows"}}win-build</span>
+      </div>
+      {{icon "plus"}}
+      <div class="lp-find">{{icon "search"}}Search or connect<kbd>Ctrl K</kbd></div>
+    </div>
+    <div class="lp-page-box">
+      <div class="lp-page-h">
+        <div><b>Hosts</b><small>11 hosts in 4 groups</small></div>
+        <span class="lp-btn">{{icon "folder"}}New group</span>
+        <span class="lp-btn main">{{icon "plus"}}New host</span>
+      </div>
+      <div class="lp-filter">
+        <span class="lp-search">{{icon "search"}}Search hosts, addresses, tags</span>
+        {{template "appChips"}}
+      </div>
+      <h6>Groups <small>4</small></h6>
+      <div class="lp-groups">
+        <div><span class="lp-ic" style="--c:#eb5522">{{icon "folder"}}</span><div class="lp-ct"><b>Production</b><small>1 of 4 connected</small></div></div>
+        <div><span class="lp-ic" style="--c:#d0045c">{{icon "folder"}}</span><div class="lp-ct"><b>Databases</b><small>1 of 2 connected</small></div></div>
+        <div><span class="lp-ic" style="--c:#4590f0">{{icon "folder"}}</span><div class="lp-ct"><b>Staging</b><small>1 of 2 connected</small></div></div>
+        <div><span class="lp-ic" style="--c:#7f5cf0">{{icon "folder"}}</span><div class="lp-ct"><b>Home lab</b><small>3 hosts</small></div></div>
+      </div>
+      <h6>Hosts <small>11</small></h6>
+      <div class="lp-hosts">{{range demoHosts}}{{template "appHostCard" .}}{{end}}</div>
+    </div>
+  </div>
+</div>
+{{end}}
+
+{{define "appChips"}}<span class="lp-chips"><i class="on">All</i><i>Favorites</i><i>SSH</i><i>RDP</i><i>VNC</i><i>Telnet</i></span>{{end}}
+
+{{define "appPhoneHosts"}}
+<div class="lp-phone app-dark">
+  <div class="lp-find">{{icon "search"}}Search or connect</div>
+  <div class="lp-page-h">
+    <div><b>Hosts</b><small>11 hosts in 4 groups</small></div>
+    <span class="lp-btn main">{{icon "plus"}}New host</span>
+  </div>
+  {{template "appChips"}}
+  <div class="lp-phone-list">{{range slice demoHosts 0 3}}{{template "appHostCard" .}}{{end}}</div>
+  <div class="lp-bottom"><span class="on">{{icon "server"}}Hosts</span><span>{{icon "terminal"}}Sessions</span><span>{{icon "folder"}}Files</span><span>{{icon "chart"}}Metrics</span><span>{{icon "menu"}}More</span></div>
+</div>
+{{end}}
+
+{{define "appPhoneTerminal"}}
+<div class="lp-phone app-dark">
+  <div class="lp-tabs"><span class="on">{{logo "ubuntu"}}web-01</span><span>{{logo "redhat"}}db-primary</span></div>
+  <div class="lp-term">
+    <div><span class="p">deploy@web-01</span>:~$ uptime</div>
+    <div class="d">13:04 up 42 days, load 0.18</div>
+    <div><span class="p">deploy@web-01</span>:~$ df -h /</div>
+    <div class="d">/dev/sda1 80G 31G 46G 41%</div>
+    <div><span class="p">deploy@web-01</span>:~$ nproc</div>
+    <div class="d">4</div>
+    <div><span class="p">deploy@web-01</span>:~$ <span class="lp-caret"></span></div>
+  </div>
+  <div class="lp-keys"><span>Ctrl</span><span>Alt</span><span>↑</span><span>↓</span><span>←</span><span>→</span><span>Esc</span><span>Tab</span></div>
+  <div class="lp-bottom"><span>{{icon "server"}}Hosts</span><span class="on">{{icon "terminal"}}Sessions</span><span>{{icon "folder"}}Files</span><span>{{icon "chart"}}Metrics</span><span>{{icon "menu"}}More</span></div>
+</div>
+{{end}}
