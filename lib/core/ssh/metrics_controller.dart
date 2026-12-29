@@ -320,18 +320,18 @@ class MetricsController extends ChangeNotifier {
       if (!hostReady && typed == null) {
         if (creds.username.isEmpty) {
           _needsCredentials.add(hostId);
-          _fail(hostId, 'No saved sign-in for this host');
+          _fail(hostId, 'This host has no saved sign-in');
           return;
         }
         if (isKey && creds.keyId == null) {
           _needsCredentials.add(hostId);
-          _fail(hostId, 'This host has no identity configured');
+          _fail(hostId, 'The key of this host is missing');
           return;
         }
         if (isKey) {
           final identity = await db.findIdentityById(creds.keyId!);
           if (identity == null) {
-            _fail(hostId, 'Identity not found');
+            _fail(hostId, 'The key of this host is missing');
             return;
           }
           try {
@@ -342,13 +342,13 @@ class MetricsController extends ChangeNotifier {
               );
             }
           } catch (e) {
-            _fail(hostId, 'Vault error: $e');
+            _fail(hostId, 'The saved key cannot be read: $e');
             return;
           }
           username = creds.username;
         } else if (creds.decryptFailed) {
           _needsCredentials.add(hostId);
-          _fail(hostId, 'Cannot read the saved password (vault error)');
+          _fail(hostId, 'The saved password cannot be read');
           return;
         } else {
           _needsCredentials.add(hostId);
@@ -361,7 +361,7 @@ class MetricsController extends ChangeNotifier {
         if (isKey) {
           final identity = await db.findIdentityById(creds.keyId!);
           if (identity == null) {
-            _fail(hostId, 'Identity not found');
+            _fail(hostId, 'The key of this host is missing');
             return;
           }
           try {
@@ -372,7 +372,7 @@ class MetricsController extends ChangeNotifier {
               );
             }
           } catch (e) {
-            _fail(hostId, 'Vault error: $e');
+            _fail(hostId, 'The saved key cannot be read: $e');
             return;
           }
           password = null;
@@ -460,7 +460,7 @@ class MetricsController extends ChangeNotifier {
       }
       await _persist(host, sample2);
     } on TimeoutException {
-      _fail(hostId, 'Timed out');
+      _fail(hostId, 'The server did not answer in time');
     } catch (e) {
       _dropClient(_conns[hostId]);
       _fail(hostId, _friendly(e));
@@ -574,18 +574,18 @@ class MetricsController extends ChangeNotifier {
 
   String _friendly(Object e) {
     if (e is TimeoutException) return 'Timed out';
-    if (e is SSHAuthFailError) return 'Authentication failed';
+    if (e is SSHAuthFailError) return 'The server refused the sign-in';
     if (e is SSHAuthAbortError) return 'Connection lost during sign-in';
-    if (e is SSHHandshakeError) return 'SSH handshake failed';
+    if (e is SSHHandshakeError) return 'The secure connection failed';
     if (e is SSHStateError || e is SSHChannelOpenError) {
       return 'Lost connection';
     }
     final msg = e.toString();
     if (msg.contains('SSHAuthFailError')) {
-      return 'Authentication failed';
+      return 'The server refused the sign-in';
     }
     if (msg.contains('SocketException')) {
-      return 'Connection refused / unreachable';
+      return 'The server cannot be reached';
     }
     return msg.length > 180 ? msg.substring(0, 180) : msg;
   }
@@ -657,13 +657,13 @@ class MetricsController extends ChangeNotifier {
     }
     _fail(
       host.id,
-      'Host key not verified yet — connect once via a Terminal first',
+      'This server is not trusted yet. Open it once in the terminal.',
     );
     return false;
   }
 
   bool _gaveUp(HostPoliciesState? p) =>
-      p != null && !p.loading && p.error == 'Host is offline';
+      p != null && !p.loading && p.error == 'The server is offline';
 
   Future<void> loadServices(String hostId) async {
     final previousServices = servicesOf(hostId);
@@ -681,7 +681,7 @@ class MetricsController extends ChangeNotifier {
     final c = _conns[hostId]?.client;
     if (c == null) {
       _servicesStates[hostId] = const HostPoliciesState(
-        error: 'Host is offline',
+        error: 'The server is offline',
       );
       _notify();
       return;
@@ -700,33 +700,28 @@ class MetricsController extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> serviceAction(String hostId, String unit, String action) async {
-    final c = _conns[hostId]?.client;
-    if (c == null) return;
+  /// Returns what went wrong, or null.
+  Future<String?> serviceAction(
+    String hostId,
+    String unit,
+    String action,
+  ) async {
+    final conn = _conns[hostId];
+    final client = conn?.client;
+    if (conn == null || client == null) return 'The server is offline';
+    String? error;
     try {
-      final conn = _conns[hostId]!;
-      final err = await runServiceAction(
-        c,
+      error = await runServiceAction(
+        client,
         unit,
         action,
         sudoPassword: conn.username == 'root' ? null : conn.password,
       );
-      if (!_isWatched(hostId)) return;
-      if (err != null) {
-        _servicesStates[hostId] = HostPoliciesState(
-          units: servicesOf(hostId).units,
-          error: err,
-        );
-      }
-      await loadServices(hostId);
     } catch (e) {
-      if (!_isWatched(hostId)) return;
-      _servicesStates[hostId] = HostPoliciesState(
-        units: servicesOf(hostId).units,
-        error: e.toString(),
-      );
+      error = _friendly(e);
     }
-    _notify();
+    if (_isWatched(hostId)) await loadServices(hostId);
+    return error;
   }
 
   Future<void> loadCron(String hostId) async {
@@ -742,7 +737,9 @@ class MetricsController extends ChangeNotifier {
     }
     final c = _conns[hostId]?.client;
     if (c == null) {
-      _cronStates[hostId] = const HostPoliciesState(error: 'Host is offline');
+      _cronStates[hostId] = const HostPoliciesState(
+        error: 'The server is offline',
+      );
       _notify();
       return;
     }
@@ -759,7 +756,7 @@ class MetricsController extends ChangeNotifier {
 
   Future<String?> writeCron(String hostId, String newBody) async {
     final c = _conns[hostId]?.client;
-    if (c == null) return 'Host is offline';
+    if (c == null) return 'The server is offline';
     try {
       final err = await writeCrontab(c, newBody);
       if (err == null && _isWatched(hostId)) {

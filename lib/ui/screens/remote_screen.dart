@@ -12,9 +12,12 @@ import '../../core/remote/remote_session.dart';
 import '../state/nav.dart';
 import '../state/providers.dart';
 import '../theme/app_colors.dart';
-import '../utils/clipboard.dart';
-import '../utils/context_menu.dart';
+import '../widgets/kit.dart';
+import '../widgets/remote_toolbar.dart';
+import '../widgets/session_cover.dart';
+import '../widgets/side_panel.dart';
 import '../widgets/snippets_sidebar.dart';
+import '../widgets/typed_text.dart';
 
 class RemoteScreen extends ConsumerWidget {
   const RemoteScreen({super.key});
@@ -25,7 +28,13 @@ class RemoteScreen extends ConsumerWidget {
     final sessions = manager.sessions;
 
     if (sessions.isEmpty) {
-      return const _RemoteEmptyState();
+      return const Center(
+        child: EmptyPage(
+          icon: Icons.desktop_windows_outlined,
+          title: 'No remote desktops open',
+          message: 'Connect to an RDP or VNC host and its screen shows here.',
+        ),
+      );
     }
 
     final active = manager.active ?? sessions.last;
@@ -41,47 +50,6 @@ class RemoteScreen extends ConsumerWidget {
     );
   }
 }
-
-class _RemoteEmptyState extends StatelessWidget {
-  const _RemoteEmptyState();
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.desktop_windows_outlined,
-            size: 48,
-            color: AppColors.textSecondary,
-          ),
-          const SizedBox(height: 14),
-          Text(
-            'No remote desktop sessions',
-            style: TextStyle(
-              color: AppColors.textPrimary,
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            'Connect to an RDP or VNC host to open a session here.',
-            style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-IconData _protocolIcon(HostProtocol protocol) => switch (protocol) {
-  HostProtocol.rdp => Icons.desktop_windows_outlined,
-  HostProtocol.vnc => Icons.screen_share_outlined,
-  HostProtocol.telnet => Icons.terminal,
-  HostProtocol.ssh => Icons.terminal,
-};
 
 class _RemoteViewport extends ConsumerStatefulWidget {
   const _RemoteViewport({
@@ -435,13 +403,12 @@ class _RemoteViewportState extends ConsumerState<_RemoteViewport>
 
   void _typeSnippet(String text) {
     if (_session.status != RemoteStatus.connected) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('The remote session is not connected'),
-          duration: Duration(seconds: 2),
-        ),
-      );
+      showMessage(context, 'This session is not connected');
       return;
+    }
+    // On a phone the snippets cover the remote desktop.
+    if (isPhone(context)) {
+      ref.read(terminalSnippetsOpenProvider.notifier).state = false;
     }
     _focusNode.requestFocus();
     unawaited(_session.typeTextPaced(text));
@@ -530,121 +497,121 @@ class _RemoteViewportState extends ConsumerState<_RemoteViewport>
     final session = _session;
     final snippetEditor = watchSnippetEditor(AppSection.remotes);
     final viewport = Container(
-      color: AppColors.terminalBackground,
-      child: Column(
-        children: [
-          ListenableBuilder(
-            listenable: session,
-            builder: (context, _) => _RemoteToolbar(
-              session: session,
-              keyboardLocked: _keyboardLocked,
-              typeTextOpen: _typeTextOpen,
-              onToggleKeyboardLock: _toggleKeyboardLock,
-              onToggleTypeText: _toggleTypeText,
-              onCtrlAltDel: () {
-                session.sendCtrlAltDel();
-                _focusNode.requestFocus();
-              },
-              onClose: widget.onClose,
-              onResize: widget.onResize,
-            ),
-          ),
-          Expanded(
-            child: ListenableBuilder(
-              listenable: session,
-              builder: (context, _) {
-                return LayoutBuilder(
-                  builder: (context, constraints) {
-                    final size = Size(
-                      constraints.maxWidth,
-                      constraints.maxHeight,
-                    );
-                    final content = Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        _FramebufferView(session: session),
-                        if (session.clipboardTransfer != null)
-                          _ClipboardTransferOverlay(
-                            transfer: session.clipboardTransfer!,
-                            speed: session.clipboardTransferSpeed,
-                            onCancel: session.clipboardTransfer!.sending
-                                ? () => session.cancelClipboardTransfer()
-                                : null,
-                          ),
-                        if (session.status != RemoteStatus.connected)
-                          _RemoteStatusOverlay(
-                            session: session,
-                            onReconnect: widget.onReconnect,
-                            onClose: widget.onClose,
-                          ),
-                      ],
-                    );
-                    final input = Focus(
-                      focusNode: _focusNode,
-                      autofocus: true,
-                      onKeyEvent: _onKey,
-                      child: MouseRegion(
-                        cursor: session.status == RemoteStatus.connected
-                            ? SystemMouseCursors.none
-                            : SystemMouseCursors.basic,
-                        child: _isTouch
-                            ? _touchInput(size, content)
-                            : _desktopInput(size, content),
+      color: const Color(0xFF0B0C10),
+      padding: EdgeInsets.all(isPhone(context) ? 0 : 8),
+      child: ListenableBuilder(
+        listenable: session,
+        builder: (context, _) {
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              final size = Size(constraints.maxWidth, constraints.maxHeight);
+              final content = Stack(
+                fit: StackFit.expand,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(
+                      isPhone(context) ? 0 : 12,
+                    ),
+                    child: _FramebufferView(session: session),
+                  ),
+                  if (session.clipboardTransfer != null)
+                    _ClipboardTransferOverlay(
+                      transfer: session.clipboardTransfer!,
+                      speed: session.clipboardTransferSpeed,
+                      onCancel: session.clipboardTransfer!.sending
+                          ? () => session.cancelClipboardTransfer()
+                          : null,
+                    ),
+                  if (session.status != RemoteStatus.connected)
+                    _RemoteStatusOverlay(
+                      session: session,
+                      onReconnect: widget.onReconnect,
+                      onClose: widget.onClose,
+                    ),
+                ],
+              );
+              final input = Focus(
+                focusNode: _focusNode,
+                autofocus: true,
+                onKeyEvent: _onKey,
+                child: MouseRegion(
+                  cursor: session.status == RemoteStatus.connected
+                      ? SystemMouseCursors.none
+                      : SystemMouseCursors.basic,
+                  child: _isTouch
+                      ? _touchInput(size, content)
+                      : _desktopInput(size, content),
+                ),
+              );
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  TypedText(
+                    focusNode: _focusNode,
+                    onText: session.typeText,
+                    child: input,
+                  ),
+                  if (session.status == RemoteStatus.connected)
+                    RemoteToolbar(
+                      session: session,
+                      snippetsOpen: ref.watch(terminalSnippetsOpenProvider),
+                      typeTextOpen: _typeTextOpen,
+                      keyboardLocked: _keyboardLocked,
+                      onSnippets: () => ref
+                          .read(terminalSnippetsOpenProvider.notifier)
+                          .update((open) => !open),
+                      onTypeText: _toggleTypeText,
+                      onCtrlAltDel: () {
+                        session.sendCtrlAltDel();
+                        _focusNode.requestFocus();
+                      },
+                      onKeyboardLock: _toggleKeyboardLock,
+                      onResize: widget.onResize,
+                      onClose: widget.onClose,
+                    ),
+                  if (_typeTextOpen && session.status == RemoteStatus.connected)
+                    Positioned(
+                      top: 64,
+                      right: 12,
+                      child: _TypeTextPanel(
+                        onClose: _closeTypeText,
+                        onType: session.typeTextPaced,
                       ),
-                    );
-                    return Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        input,
-                        if (_typeTextOpen &&
-                            session.status == RemoteStatus.connected)
-                          Positioned(
-                            top: 12,
-                            right: 12,
-                            child: _TypeTextPanel(
-                              onClose: _closeTypeText,
-                              onType: session.typeTextPaced,
-                            ),
-                          ),
-                      ],
-                    );
-                  },
-                );
-              },
-            ),
-          ),
-        ],
+                    ),
+                ],
+              );
+            },
+          );
+        },
       ),
     );
     return Stack(
       children: [
         Positioned.fill(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: viewport),
-              if (ref.watch(terminalSnippetsOpenProvider))
-                SnippetsSidebar(
-                  actions: [
-                    SnippetAction(
-                      icon: Icons.keyboard_outlined,
-                      label: 'Type',
-                      tooltip: 'Type on the remote host',
-                      onSelected: (snippet) => _typeSnippet(snippet.command),
-                    ),
-                    SnippetAction(
-                      icon: Icons.keyboard_return,
-                      label: 'Type and press Enter',
-                      tooltip: 'Type on the remote host and press Enter',
-                      onSelected: (snippet) =>
-                          _typeSnippet('${snippet.command}\n'),
-                    ),
-                  ],
-                ),
-            ],
+          child: BesideSnippets(
+            sidebar: !ref.watch(terminalSnippetsOpenProvider)
+                ? null
+                : SnippetsSidebar(
+                    actions: [
+                      SnippetAction(
+                        icon: Icons.keyboard_outlined,
+                        label: 'Type on the remote computer',
+                        button: 'Type',
+                        onSelected: (snippet) => _typeSnippet(snippet.command),
+                      ),
+                      SnippetAction(
+                        icon: Icons.keyboard_return,
+                        label: 'Type and press Enter',
+                        button: 'Type + Enter',
+                        onSelected: (snippet) =>
+                            _typeSnippet('${snippet.command}\n'),
+                      ),
+                    ],
+                  ),
+            child: viewport,
           ),
         ),
-        ...?snippetEditor,
+        snippetEditorLayer(snippetEditor),
       ],
     );
   }
@@ -758,18 +725,20 @@ class _ClipboardTransferOverlay extends StatelessWidget {
         ? '${transfer.fileName} (${transfer.index} of ${transfer.fileCount})'
         : transfer.fileName;
 
+    final details = [
+      if (transfer.total > 0)
+        '${_formatBytes(transfer.transferred)} of '
+            '${_formatBytes(transfer.total)}',
+      ?speedLabel,
+    ];
+    final small = TextStyle(fontSize: 12.5, color: AppColors.textSecondary);
+
     return Align(
       alignment: Alignment.bottomCenter,
       child: SafeArea(
         minimum: const EdgeInsets.all(16),
-        child: Container(
+        child: FloatCard(
           width: 380,
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-          decoration: BoxDecoration(
-            color: AppColors.elevated.withValues(alpha: 0.96),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: AppColors.border),
-          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -781,67 +750,38 @@ class _ClipboardTransferOverlay extends StatelessWidget {
                     size: 18,
                     color: AppColors.accent,
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 9),
                   Expanded(
                     child: Text(
                       sending
-                          ? 'Sending to remote computer'
-                          : 'Receiving from remote computer',
+                          ? 'Sending to the remote computer'
+                          : 'Getting from the remote computer',
                       style: TextStyle(
                         color: AppColors.textPrimary,
-                        fontSize: 13,
+                        fontSize: 13.5,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
-                  Text(
-                    transfer.complete ? 'Done' : '$percent%',
-                    style: TextStyle(
-                      color: AppColors.textSecondary,
-                      fontSize: 12.5,
-                    ),
-                  ),
+                  Text(transfer.complete ? 'Done' : '$percent%', style: small),
                   if (onCancel != null && !transfer.complete) ...[
-                    const SizedBox(width: 8),
-                    TextButton(
+                    const SizedBox(width: 10),
+                    OutlinedButton(
+                      style: smallButtonStyle(),
                       onPressed: onCancel,
-                      style: TextButton.styleFrom(
-                        minimumSize: const Size(0, 32),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 8,
-                        ),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        foregroundColor: AppColors.danger,
-                        backgroundColor: AppColors.danger.withValues(
-                          alpha: 0.12,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(6),
-                          side: BorderSide(
-                            color: AppColors.danger.withValues(alpha: 0.4),
-                          ),
-                        ),
-                      ),
-                      child: const Text(
-                        'Cancel',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
+                      child: const Text('Cancel'),
                     ),
                   ],
                 ],
               ),
               const SizedBox(height: 10),
               ClipRRect(
-                borderRadius: BorderRadius.circular(4),
+                borderRadius: BorderRadius.circular(99),
                 child: LinearProgressIndicator(
                   value: transfer.complete ? 1.0 : transfer.fraction,
-                  minHeight: 6,
-                  backgroundColor: AppColors.border,
-                  valueColor: AlwaysStoppedAnimation(AppColors.accent),
+                  minHeight: 7,
+                  backgroundColor: AppColors.track,
+                  color: AppColors.chart,
                 ),
               ),
               const SizedBox(height: 10),
@@ -849,19 +789,9 @@ class _ClipboardTransferOverlay extends StatelessWidget {
                 fileLabel,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                style: TextStyle(color: AppColors.textPrimary, fontSize: 13),
               ),
-              if (transfer.total > 0 || speedLabel != null) ...[
-                const SizedBox(height: 2),
-                Text(
-                  [
-                    if (transfer.total > 0)
-                      '${_formatBytes(transfer.transferred)} of ${_formatBytes(transfer.total)}',
-                    ?speedLabel,
-                  ].join('   ·   '),
-                  style: TextStyle(color: AppColors.textFaint, fontSize: 11.5),
-                ),
-              ],
+              if (details.isNotEmpty) Text(details.join(', '), style: small),
             ],
           ),
         ),
@@ -884,227 +814,41 @@ class _RemoteStatusOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (session.status == RemoteStatus.connecting) {
-      return const Center(
-        child: SizedBox(
-          width: 28,
-          height: 28,
-          child: CircularProgressIndicator(strokeWidth: 2.4),
-        ),
+      return SessionMessage(
+        title: 'Connecting to ${session.title}',
+        text: 'This can take a few seconds',
+        actions: [
+          OutlinedButton(onPressed: onClose, child: const Text('Cancel')),
+        ],
       );
     }
 
-    final isError = session.status == RemoteStatus.error;
-    return ColoredBox(
-      color: AppColors.terminalBackground.withValues(alpha: 0.88),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                isError ? Icons.error_outline : Icons.link_off,
-                color: isError ? AppColors.danger : AppColors.warning,
-                size: 34,
-              ),
-              const SizedBox(height: 12),
-              Text(
-                isError ? 'Connection failed' : 'Disconnected',
-                style: TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              if (session.error != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  session.error!,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 12.5,
-                  ),
-                ),
-              ],
-              const SizedBox(height: 18),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: onClose,
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(0, 38),
-                      textStyle: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    icon: const Icon(Icons.close, size: 16),
-                    label: const Text('Close'),
-                  ),
-                  if (session.error != null) ...[
-                    const SizedBox(width: 10),
-                    OutlinedButton.icon(
-                      onPressed: () => copyToClipboard(
-                        context,
-                        session.error!,
-                        message: 'Error copied to clipboard',
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 38),
-                        textStyle: const TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      icon: const Icon(Icons.copy_outlined, size: 16),
-                      label: const Text('Copy error'),
-                    ),
-                  ],
-                  const SizedBox(width: 10),
-                  FilledButton.icon(
-                    onPressed: onReconnect,
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size(0, 38),
-                      textStyle: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    icon: const Icon(Icons.refresh, size: 16),
-                    label: const Text('Reconnect'),
-                  ),
-                ],
-              ),
-            ],
+    final failed = session.status == RemoteStatus.error;
+    final error = session.error;
+    return SessionMessage(
+      icon: failed ? Icons.error_outline : Icons.link_off,
+      iconColor: failed ? AppColors.danger : AppColors.textSecondary,
+      title: failed
+          ? 'Could not connect to ${session.title}'
+          : 'Disconnected from ${session.title}',
+      text:
+          error ??
+          (failed ? 'The connection failed' : 'The session was closed'),
+      actions: [
+        OutlinedButton(onPressed: onClose, child: const Text('Close')),
+        if (error != null)
+          OutlinedButton(
+            onPressed: () => copyText(context, error, 'Message copied'),
+            child: const Text('Copy message'),
           ),
+        FilledButton.icon(
+          onPressed: onReconnect,
+          icon: const Icon(Icons.refresh, size: 17),
+          label: Text(failed ? 'Try again' : 'Reconnect'),
         ),
-      ),
+      ],
     );
   }
-}
-
-class _RemoteToolbar extends StatelessWidget {
-  const _RemoteToolbar({
-    required this.session,
-    required this.keyboardLocked,
-    required this.typeTextOpen,
-    required this.onToggleKeyboardLock,
-    required this.onToggleTypeText,
-    required this.onCtrlAltDel,
-    required this.onClose,
-    required this.onResize,
-  });
-
-  final RemoteSession session;
-  final bool keyboardLocked;
-  final bool typeTextOpen;
-  final VoidCallback onToggleKeyboardLock;
-  final VoidCallback onToggleTypeText;
-  final VoidCallback onCtrlAltDel;
-  final VoidCallback onClose;
-  final void Function(int width, int height) onResize;
-
-  @override
-  Widget build(BuildContext context) {
-    final connected = session.status == RemoteStatus.connected;
-    final systemKeys = switch (defaultTargetPlatform) {
-      TargetPlatform.macOS || TargetPlatform.iOS => 'Command',
-      TargetPlatform.windows => 'Windows key, Alt+Tab',
-      _ => 'System',
-    };
-    return Container(
-      height: 44,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      decoration: BoxDecoration(
-        color: AppColors.terminalChrome,
-        border: Border(bottom: BorderSide(color: AppColors.border)),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            _protocolIcon(session.protocol),
-            size: 16,
-            color: AppColors.textSecondary,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              session.title,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: AppColors.textPrimary,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          if (keyboardLocked) ...[
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: AppColors.accentMuted,
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: AppColors.accentBorder),
-              ),
-              child: Text(
-                'KEYBOARD LOCKED',
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.6,
-                  color: AppColors.accent,
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-          ],
-          _ResolutionButton(
-            session: session,
-            enabled: connected && session.protocol == HostProtocol.rdp,
-            onSelected: onResize,
-          ),
-          const SizedBox(width: 8),
-          _ToolbarButton(
-            icon: Icons.text_fields,
-            tooltip:
-                'Type text on the remote host — works on login screens where '
-                'clipboard paste is unavailable.',
-            active: typeTextOpen,
-            onPressed: connected ? onToggleTypeText : null,
-          ),
-          const SizedBox(width: 8),
-          _ToolbarButton(
-            icon: Icons.security_outlined,
-            tooltip: 'Send Ctrl+Alt+Del',
-            onPressed: connected ? onCtrlAltDel : null,
-          ),
-          const SizedBox(width: 8),
-          _ToolbarButton(
-            icon: keyboardLocked
-                ? Icons.keyboard_hide_outlined
-                : Icons.keyboard_outlined,
-            tooltip: keyboardLocked
-                ? 'Keyboard locked — $systemKeys and other shortcuts go to '
-                      'the remote host. Click to release.'
-                : 'Keyboard active. $systemKeys shortcuts work locally; click '
-                      'to lock everything to the remote host.',
-            active: keyboardLocked,
-            onPressed: connected || keyboardLocked
-                ? onToggleKeyboardLock
-                : null,
-          ),
-          _ToolbarButton(
-            icon: Icons.close,
-            tooltip: 'Close',
-            onPressed: onClose,
-          ),
-        ],
-      ),
-    );
-  }
-
 }
 
 class _TypeTextPanel extends StatefulWidget {
@@ -1135,235 +879,70 @@ class _TypeTextPanelState extends State<_TypeTextPanel> {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: AppColors.terminalChrome,
-      elevation: 8,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        width: 360,
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-        decoration: BoxDecoration(
-          border: Border.all(color: AppColors.border),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.text_fields, size: 16, color: AppColors.accent),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Type on remote host',
-                    style: TextStyle(
-                      color: AppColors.textPrimary,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                InkWell(
-                  onTap: widget.onClose,
-                  borderRadius: BorderRadius.circular(6),
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: Icon(
-                      Icons.close,
-                      size: 16,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Sent as keystrokes, so it works on login screens where '
-              'clipboard paste is unavailable. A newline presses Enter.',
-              style: TextStyle(color: AppColors.textSecondary, fontSize: 11.5),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _controller,
-              autofocus: true,
-              obscureText: _hide,
-              minLines: 1,
-              maxLines: _hide ? 1 : 4,
-              style: TextStyle(color: AppColors.textPrimary, fontSize: 13),
-              decoration: const InputDecoration(
-                hintText: 'Text to type',
-                isDense: true,
-              ),
-              onSubmitted: (_) => _submit(),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Checkbox(
-                  value: _hide,
-                  onChanged: (value) => setState(() => _hide = value ?? false),
-                ),
-                Text(
-                  'Hide text',
-                  style: TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 12,
-                  ),
-                ),
-                const Spacer(),
-                FilledButton(
-                  onPressed: _submit,
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(0, 34),
-                    textStyle: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  child: const Text('Type'),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ResolutionButton extends StatelessWidget {
-  const _ResolutionButton({
-    required this.session,
-    required this.enabled,
-    required this.onSelected,
-  });
-
-  final RemoteSession session;
-  final bool enabled;
-  final void Function(int width, int height) onSelected;
-
-  /// Common desktop resolutions offered when reconnecting the session.
-  static const List<(int, int)> _presets = [
-    (1280, 720),
-    (1280, 800),
-    (1366, 768),
-    (1600, 900),
-    (1920, 1080),
-    (1920, 1200),
-    (2560, 1440),
-    (3840, 2160),
-  ];
-
-  Future<void> _showMenu(BuildContext context) async {
-    final box = context.findRenderObject() as RenderBox?;
-    if (box == null) return;
-    final current = '${session.requestedWidth}x${session.requestedHeight}';
-    final value = await showContextMenuAt<String>(
-      context: context,
-      globalPosition: box.localToGlobal(box.size.bottomLeft(Offset.zero)),
-      items: [
-        for (final (width, height) in _presets)
-          PopupMenuItem(
-            value: '$width x $height',
-            child: Row(
-              children: [
-                Icon(
-                  '$width x $height' == current
-                      ? Icons.radio_button_checked
-                      : Icons.radio_button_unchecked,
-                  size: 15,
-                  color: '$width x $height' == current
-                      ? AppColors.accent
-                      : AppColors.textSecondary,
-                ),
-                const SizedBox(width: 8),
-                Text('$width x $height', style: const TextStyle(fontSize: 13)),
-              ],
-            ),
-          ),
-      ],
-    );
-    if (value == null) return;
-    final parts = value.split(' x ');
-    if (parts.length != 2) return;
-    final width = int.tryParse(parts[0]);
-    final height = int.tryParse(parts[1]);
-    if (width == null || height == null) return;
-    onSelected(width, height);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final color = enabled ? AppColors.textSecondary : AppColors.textFaint;
-    return Tooltip(
-      message: enabled
-          ? 'Resolution — reconnect at a different desktop size'
-          : 'Resolution',
-      child: InkWell(
-        onTap: enabled ? () => _showMenu(context) : null,
-        borderRadius: BorderRadius.circular(6),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: AppColors.border),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
+    return FloatCard(
+      width: 340,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
-              Icon(Icons.aspect_ratio, size: 14, color: color),
-              const SizedBox(width: 6),
-              Text(
-                '${session.requestedWidth}x${session.requestedHeight}',
-                style: TextStyle(color: color, fontSize: 11.5),
+              Expanded(
+                child: Text(
+                  'Type on the remote computer',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              ToolButton(
+                icon: Icons.close,
+                tooltip: 'Close',
+                size: 28,
+                onTap: widget.onClose,
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ToolbarButton extends StatelessWidget {
-  const _ToolbarButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onPressed,
-    this.active = false,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback? onPressed;
-  final bool active;
-
-  @override
-  Widget build(BuildContext context) {
-    final enabled = onPressed != null;
-    final color = !enabled
-        ? AppColors.textSecondary.withValues(alpha: 0.4)
-        : active
-        ? AppColors.accent
-        : AppColors.textSecondary;
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: onPressed,
-        borderRadius: BorderRadius.circular(6),
-        child: Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: active ? AppColors.accentMuted : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(
-              color: active ? AppColors.accentBorder : Colors.transparent,
-            ),
+          const SizedBox(height: 4),
+          const NoteText(
+            'Sent key by key, so it also works on the login screen. A new '
+            'line presses Enter.',
           ),
-          child: Icon(icon, size: 17, color: color),
-        ),
+          const SizedBox(height: 12),
+          if (_hide)
+            AppTextField(
+              key: const ValueKey('hidden'),
+              hint: 'Text to type',
+              controller: _controller,
+              autofocus: true,
+              secret: true,
+              onSubmitted: (_) => _submit(),
+            )
+          else
+            AppTextField(
+              key: const ValueKey('shown'),
+              hint: 'Text to type',
+              controller: _controller,
+              autofocus: true,
+              minLines: 1,
+              maxLines: 4,
+            ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: CheckRow(
+                  label: 'Hide text',
+                  value: _hide,
+                  onChanged: (hide) => setState(() => _hide = hide),
+                ),
+              ),
+              FilledButton(onPressed: _submit, child: const Text('Type')),
+            ],
+          ),
+        ],
       ),
     );
   }

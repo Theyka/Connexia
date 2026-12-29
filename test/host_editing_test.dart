@@ -5,6 +5,7 @@ import 'package:connexia/core/sync/team_controller.dart';
 import 'package:connexia/ui/screens/hosts_screen.dart';
 import 'package:connexia/ui/state/providers.dart';
 import 'package:connexia/ui/widgets/host_details_panel.dart';
+import 'package:connexia/ui/widgets/side_panel.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -122,9 +123,8 @@ void main() {
     final host = (await tester.runAsync(insertHost))!;
     await pump(
       tester,
-      HostDetailsPanel(
+      HostPanel(
         host: host,
-        editing: true,
         groups: const [],
         identities: const [],
         onClose: () {},
@@ -136,13 +136,17 @@ void main() {
     });
 
     Future<void> type(String label, String text) async {
-      await tester.enterText(find.widgetWithText(TextFormField, label), text);
+      final field = find.descendant(
+        of: find.widgetWithText(AppTextField, label),
+        matching: find.byType(TextFormField),
+      );
+      await tester.enterText(field, text);
       await tester.pump(const Duration(seconds: 1));
       await settle(tester);
     }
 
-    expect(find.text('Saved — leave blank to keep'), findsOneWidget);
-    await type('web', 'renamed');
+    expect(find.text('Saved. Type here to replace it'), findsOneWidget);
+    await type('Name (optional)', 'renamed');
     final row = await tester.runAsync(() => db.findHostById('h1'));
     expect(row!.name, 'renamed');
     expect(await saved(), 'hunter2');
@@ -183,10 +187,51 @@ void main() {
 
     // Opening it must show its hosts even though none of them match.
     await tester.tap(find.text('Production'));
-    await tester.pump(const Duration(milliseconds: 50));
     await tester.tap(find.text('Production'));
     await settle(tester);
     expect(find.text('web'), findsOneWidget);
+    await finish(tester);
+  });
+
+  testWidgets('search shows the groups of the found hosts', (tester) async {
+    await tester.runAsync(() async {
+      for (final (id, name) in [('g1', 'Production'), ('g2', 'Staging')]) {
+        await db.upsertGroup(GroupsCompanion.insert(id: id, name: name));
+      }
+      for (final (id, name, address, group) in [
+        ('h1', 'web', '10.0.0.1', 'g1'),
+        ('h2', 'db', '10.0.0.2', 'g1'),
+        ('h3', 'test', '10.0.0.3', 'g2'),
+      ]) {
+        await db.upsertHost(
+          HostsCompanion.insert(
+            id: id,
+            name: name,
+            address: address,
+            username: 'root',
+            groupId: Value(group),
+          ),
+        );
+      }
+    });
+    await pump(tester, const HostsScreen());
+
+    for (final query in ['web', '10.0.0.1']) {
+      await tester.enterText(find.byType(TextField).first, query);
+      await settle(tester);
+      expect(find.text('Production'), findsOneWidget);
+      expect(find.text('Staging'), findsNothing);
+      expect(find.text('web'), findsWidgets);
+      expect(find.text('db'), findsNothing);
+    }
+
+    // The group opens with everything in it.
+    await tester.tap(find.text('Production'));
+    await tester.tap(find.text('Production'));
+    await settle(tester);
+    expect(find.text('web'), findsOneWidget);
+    expect(find.text('db'), findsOneWidget);
+    expect(find.text('test'), findsNothing);
     await finish(tester);
   });
 
@@ -202,8 +247,7 @@ void main() {
           ],
           child: MaterialApp(
             home: Scaffold(
-              body: HostDetailsPanel(
-                creating: true,
+              body: HostPanel(
                 groups: const [],
                 identities: const [],
                 onClose: () {},
@@ -214,7 +258,7 @@ void main() {
       );
       await settle(tester);
       await tester.enterText(find.byType(TextFormField).first, 'in $workspace');
-      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.text('Save host'));
       await settle(tester);
     }
 

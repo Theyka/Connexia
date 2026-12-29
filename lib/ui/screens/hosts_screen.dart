@@ -1,44 +1,36 @@
-import 'dart:async';
-
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import '../../core/db/database.dart';
-import '../../core/debug_log.dart';
 import '../../core/host_protocol.dart';
+import '../../core/sync/team_providers.dart';
+import '../state/connected_hosts.dart';
 import '../state/connection_helpers.dart';
 import '../state/nav.dart';
-import '../../core/sync/team_providers.dart';
 import '../state/providers.dart';
+import '../state/ui_prefs.dart';
 import '../theme/app_colors.dart';
 import '../utils/context_menu.dart';
+import '../utils/host_icons.dart';
+import '../widgets/band_selection.dart';
+import '../widgets/card_anchor.dart';
+import '../widgets/card_picking.dart';
 import '../widgets/host_details_panel.dart';
-import '../widgets/list_tiles.dart';
+import '../widgets/kit.dart';
 import '../widgets/multi_select_bar.dart';
+import '../widgets/slide_panel.dart';
 
-enum _DeleteGroupChoice { keepHosts, withHosts }
+enum _GroupChoice { groupOnly, withHosts }
 
-enum _DuplicateGroupChoice { groupOnly, withHosts }
+/// What the panel at the side shows. Without an [id] it is a form for a new
+/// host or group.
+class _Editor {
+  const _Editor.host(this.id, {this.groupId}) : isGroup = false;
+  const _Editor.group(this.id) : isGroup = true, groupId = null;
 
-class _EditorState {
-  final bool creating;
-  final bool editing;
-  final String? editHostId;
-  final String? editingGroupId;
-  final bool creatingGroup;
-  final String? newHostGroupId;
-
-  const _EditorState({
-    this.creating = false,
-    this.editing = false,
-    this.editHostId,
-    this.editingGroupId,
-    this.creatingGroup = false,
-    this.newHostGroupId,
-  });
+  final bool isGroup;
+  final String? id;
+  final String? groupId;
 }
 
 class HostsScreen extends ConsumerStatefulWidget {
@@ -48,1808 +40,993 @@ class HostsScreen extends ConsumerStatefulWidget {
   ConsumerState<HostsScreen> createState() => _HostsScreenState();
 }
 
-class _HostsScreenState extends ConsumerState<HostsScreen> {
-  final _searchController = TextEditingController();
+class _HostsScreenState extends ConsumerState<HostsScreen>
+    with BandSelection, CardPicking {
+  static const _all = 'all';
+  static const _favorites = 'favorites';
+
+  final _search = TextEditingController();
   String _query = '';
-  String? _selectedId;
+
+  /// [_all], [_favorites] or the id of a protocol.
+  String _filter = _all;
   String? _openGroupId;
-  final _editorState = ValueNotifier<_EditorState?>(null);
+  _Editor? _editor;
 
-  final Set<String> _multiSelected = {};
+  List<Host> _hosts = const [];
+  List<Group> _groups = const [];
 
-  bool _canConnectSelection = false;
-  Map<String, int> _groupHostCounts = const {};
+  static String _hostKey(String id) => 'h:$id';
+  static String _groupKey(String id) => 'g:$id';
 
-  final Map<String, GlobalKey> _cardKeys = {};
-  final GlobalKey _bandStackKey = GlobalKey();
-  final ScrollController _bandScrollController = ScrollController();
-  Offset? _bandStart;
-  Offset? _bandCurrent;
-  bool _banding = false;
-  bool _bandMoved = false;
-  bool _selectionBarScheduled = false;
-  Timer? _bandScrollTimer;
-  double _bandScrollVelocity = 0;
-  double _bandStartScrollOffset = 0;
-  bool _bandScrolled = false;
-  Timer? _bandArmTimer;
-  Offset _bandArmPosition = Offset.zero;
+  AppDatabase get _db => ref.read(appDatabaseProvider);
 
-  static String _hKey(String id) => 'h:$id';
-  static String _gKey(String id) => 'g:$id';
+  @override
+  AppSection get pickSection => AppSection.hosts;
+
+  @override
+  List<MultiSelectAction> pickActions() => [
+    MultiSelectAction(
+      icon: Icons.terminal,
+      label: 'Connect',
+      onTap: _pickedHosts.isEmpty ? null : _connectPicked,
+    ),
+    MultiSelectAction(
+      icon: Icons.delete_outline,
+      label: 'Delete',
+      danger: true,
+      onTap: _deletePicked,
+    ),
+  ];
 
   @override
   void initState() {
     super.initState();
-    Future.microtask(() => _consumeEditorRequests());
+    Future.microtask(() {
+      if (!mounted) return;
+      _onHostRequest(ref.read(hostEditorRequestProvider));
+      _onGroupRequest(ref.read(groupEditorRequestProvider));
+    });
   }
 
   @override
   void dispose() {
-    _bandArmTimer?.cancel();
-    _bandScrollTimer?.cancel();
-    _bandScrollController.dispose();
-    _searchController.dispose();
-    _editorState.dispose();
+    _search.dispose();
     super.dispose();
   }
 
-  void _consumeEditorRequests() {
-    _handleHostRequest(ref.read(hostEditorRequestProvider));
-    _handleGroupRequest(ref.read(groupEditorRequestProvider));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    _scheduleSelectionBarSync();
-    ref.listen<HostEditorRequest?>(hostEditorRequestProvider, (_, next) {
-      if (next == null) return;
-      ref.read(hostEditorRequestProvider.notifier).state = null;
-      _handleHostRequest(next);
-    });
-    ref.listen<GroupEditorRequest?>(groupEditorRequestProvider, (_, next) {
-      if (next == null) return;
-      ref.read(groupEditorRequestProvider.notifier).state = null;
-      _handleGroupRequest(next);
-    });
-
-    final hostsAsync = ref.watch(scopedHostsProvider);
-    final groupsAsync = ref.watch(scopedGroupsProvider);
-    final identitiesAsync = ref.watch(scopedIdentitiesProvider);
-
-    return hostsAsync.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, _) => Center(child: Text('Error: $e')),
-      data: (hosts) => groupsAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('Error: $e')),
-        data: (groups) => identitiesAsync.when(
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (e, _) => Center(child: Text('Error: $e')),
-          data: (identities) {
-            Group? openGroup;
-            if (_openGroupId != null) {
-              for (final group in groups) {
-                if (group.id == _openGroupId) {
-                  openGroup = group;
-                  break;
-                }
-              }
-              if (openGroup == null) {
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (mounted && _openGroupId != null) {
-                    setState(() => _openGroupId = null);
-                  }
-                });
-              }
-            }
-
-            final filtered = _filterHosts(hosts);
-            final filteredGroups = _filterGroups(groups);
-
-            _canConnectSelection = _selectedHostIds().isNotEmpty;
-            final counts = <String, int>{};
-            for (final h in hosts) {
-              final gid = h.groupId;
-              if (gid != null) counts[gid] = (counts[gid] ?? 0) + 1;
-            }
-            _groupHostCounts = counts;
-
-            return Stack(
-              children: [
-                Positioned.fill(
-                  child: RepaintBoundary(
-                    child: _hostsArea(
-                      hosts: hosts,
-                      filtered: filtered,
-                      filteredGroups: filteredGroups,
-                      groups: groups,
-                      openGroup: openGroup,
-                    ),
-                  ),
-                ),
-                Positioned.fill(
-                  child: RepaintBoundary(
-                    child: ValueListenableBuilder<_EditorState?>(
-                      valueListenable: _editorState,
-                      builder: (context, editorState, _) {
-                        if (editorState == null) return const SizedBox.shrink();
-                        Host? editingHost;
-                        if (editorState.editHostId != null) {
-                          for (final host in hosts) {
-                            if (host.id == editorState.editHostId) {
-                              editingHost = host;
-                              break;
-                            }
-                          }
-                          if (editingHost == null && !editorState.creating) {
-                            WidgetsBinding.instance.addPostFrameCallback((_) {
-                              if (mounted) _closePanel();
-                            });
-                          }
-                        }
-                        Group? editingGroup;
-                        if (editorState.editingGroupId != null) {
-                          for (final group in groups) {
-                            if (group.id == editorState.editingGroupId) {
-                              editingGroup = group;
-                              break;
-                            }
-                          }
-                          if (editingGroup == null) {
-                            WidgetsBinding.instance.addPostFrameCallback((_) {
-                              if (mounted) _closePanel();
-                            });
-                          }
-                        }
-                        return Stack(
-                          children: [
-                            Positioned.fill(
-                              child: GestureDetector(
-                                onTap: _closePanel,
-                                child: const ColoredBox(
-                                  color: Color(0x66000000),
-                                ),
-                              ),
-                            ),
-                            Positioned(
-                              right: 0,
-                              top: 0,
-                              bottom: 0,
-                              child: HostDetailsPanel(
-                                key: ValueKey(
-                                  'panel:${editorState.editHostId ?? ''}:'
-                                  '${editorState.editingGroupId ?? ''}:'
-                                  '${editorState.creating}:'
-                                  '${editorState.creatingGroup}:'
-                                  '${editorState.newHostGroupId ?? ''}',
-                                ),
-                                host: editingHost,
-                                editing:
-                                    editorState.editing && editingHost != null,
-                                creating: editorState.creating,
-                                group: editingGroup,
-                                groupCreating: editorState.creatingGroup,
-                                groups: groups,
-                                identities: identities,
-                                initialGroupId: editorState.creating
-                                    ? editorState.newHostGroupId
-                                    : null,
-                                onClose: _closePanel,
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
+  void _onHostRequest(HostEditorRequest? request) {
+    if (request == null) return;
+    ref.read(hostEditorRequestProvider.notifier).state = null;
+    setState(
+      () => _editor = _Editor.host(request.hostId, groupId: request.groupId),
     );
   }
 
-  void _handleHostRequest(HostEditorRequest? request) {
-    if (request == null || !mounted) return;
-    final sw = Stopwatch()..start();
-    writeDebugLog('editor: host request id=${request.hostId} opening');
-    _editorState.value = _EditorState(
-      creating: request.hostId == null,
-      editing: request.hostId != null,
-      editHostId: request.hostId,
-      newHostGroupId: request.groupId,
-    );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      writeDebugLog(
-        'editor: host panel first frame in '
-        '${sw.elapsedMilliseconds}ms',
-      );
-    });
+  void _onGroupRequest(GroupEditorRequest? request) {
+    if (request == null) return;
+    ref.read(groupEditorRequestProvider.notifier).state = null;
+    setState(() => _editor = _Editor.group(request.groupId));
   }
 
-  void _handleGroupRequest(GroupEditorRequest? request) {
-    if (request == null || !mounted) return;
-    final sw = Stopwatch()..start();
-    writeDebugLog('editor: group request id=${request.groupId} opening');
-    _editorState.value = _EditorState(
-      creatingGroup: request.groupId == null,
-      editingGroupId: request.groupId,
-    );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      writeDebugLog(
-        'editor: group panel first frame in '
-        '${sw.elapsedMilliseconds}ms',
-      );
-    });
-  }
+  void _closeEditor() => setState(() => _editor = null);
 
-  void _closePanel() {
-    _editorState.value = null;
-  }
-
-  Widget _hostsArea({
-    required List<Host> hosts,
-    required List<Host> filtered,
-    required List<Group> filteredGroups,
-    required List<Group> groups,
-    required Group? openGroup,
-  }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            border: Border.all(color: AppColors.border),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ListSearchField(
-                controller: _searchController,
-                query: _query,
-                hintText: 'Search hosts, groups, addresses, tags...',
-                onChanged: (v) => setState(() => _query = v),
-                onClear: () {
-                  _searchController.clear();
-                  setState(() => _query = '');
-                },
-              ),
-              const SizedBox(height: 8),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _SmallButton(
-                    icon: Icons.add,
-                    label: 'New host',
-                    primary: true,
-                    onTap: () => showHostEditor(ref, groupId: _openGroupId),
-                  ),
-                  const SizedBox(width: 8),
-                  _SmallButton(
-                    icon: Icons.create_new_folder_outlined,
-                    label: 'New group',
-                    onTap: () => showGroupEditor(ref),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        if (openGroup != null)
-          _Breadcrumb(
-            groupName: openGroup.name,
-            onBack: () => setState(() => _openGroupId = null),
-          ),
-        Expanded(
-          child: Stack(
-            key: _bandStackKey,
-            children: [
-              Positioned.fill(
-                child: Listener(
-                  behavior: HitTestBehavior.translucent,
-                  onPointerDown: _onBandPointerDown,
-                  onPointerMove: _onBandPointerMove,
-                  onPointerUp: _onBandPointerUp,
-                  onPointerCancel: _onBandPointerCancel,
-                  child: _contentList(
-                    hosts: hosts,
-                    filtered: filtered,
-                    filteredGroups: filteredGroups,
-                    groups: groups,
-                    openGroup: openGroup,
-                  ),
-                ),
-              ),
-              if (_banding) ...[
-                Positioned.fromRect(
-                  rect: _bandRectLocal(),
-                  child: IgnorePointer(
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: const Color(0x335B9DF7),
-                        border: Border.all(color: const Color(0xFF5B9DF7)),
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _contentList({
-    required List<Host> hosts,
-    required List<Host> filtered,
-    required List<Group> filteredGroups,
-    required List<Group> groups,
-    required Group? openGroup,
-  }) {
-    final searching = _query.trim().isNotEmpty;
-
-    if (searching && openGroup == null) {
-      return _searchGroupedResults(
-        filtered: filtered,
-        filteredGroups: filteredGroups,
-        groups: groups,
-        allHosts: hosts,
-      );
-    }
-
-    final slivers = <Widget>[];
-    if (openGroup != null) {
-      if (filtered.isEmpty) {
-        slivers.add(
-          SliverFillRemaining(
-            hasScrollBody: false,
-            child: searching
-                ? const _NoResults()
-                : _GroupEmptyState(
-                    groupName: openGroup.name,
-                    onAddHost: () => showHostEditor(ref, groupId: openGroup.id),
-                  ),
-          ),
-        );
-      } else {
-        slivers.add(
-          const SliverToBoxAdapter(child: ListSectionHeader('Hosts')),
-        );
-        slivers.add(_hostGrid(filtered));
-      }
-    } else {
-      if (filteredGroups.isNotEmpty) {
-        slivers.add(
-          const SliverToBoxAdapter(child: ListSectionHeader('Groups')),
-        );
-        slivers.add(_groupGrid(filteredGroups, hosts));
-      }
-      if (filtered.isNotEmpty) {
-        slivers.add(
-          const SliverToBoxAdapter(child: ListSectionHeader('Hosts')),
-        );
-        slivers.add(_hostGrid(filtered));
-      } else if (filteredGroups.isEmpty && groups.isEmpty && hosts.isEmpty) {
-        slivers.add(
-          const SliverFillRemaining(hasScrollBody: false, child: _EmptyState()),
-        );
-      } else if (searching) {
-        slivers.add(
-          const SliverFillRemaining(hasScrollBody: false, child: _NoResults()),
-        );
-      }
-    }
-
-    return CustomScrollView(
-      controller: _bandScrollController,
-      physics: _bandScrollPhysics,
-      slivers: slivers,
-    );
-  }
-
-  Widget _sectionPadding(Widget child) => SliverPadding(
-    padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
-    sliver: child,
-  );
-
-  Widget _hostGrid(List<Host> hosts) {
-    return _sectionPadding(
-      SliverGrid(
-        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-          maxCrossAxisExtent: 300,
-          mainAxisExtent: 64,
-          mainAxisSpacing: 10,
-          crossAxisSpacing: 10,
-        ),
-        delegate: SliverChildBuilderDelegate((context, index) {
-          final host = hosts[index];
-          return _HostCard(
-            key: _cardKey(_hKey(host.id)),
-            host: host,
-            selected:
-                _multiSelected.contains(_hKey(host.id)) ||
-                (_multiSelected.isEmpty && host.id == _selectedId),
-            inSelection: _multiSelected.contains(_hKey(host.id)),
-            canConnectSelection: _canConnectSelection,
-            onSelect: () => _onHostTap(host),
-            onConnectSelection: _connectSelection,
-            onDeleteSelection: _deleteSelection,
-          );
-        }, childCount: hosts.length),
-      ),
-    );
-  }
-
-  Widget _searchGroupedResults({
-    required List<Host> filtered,
-    required List<Group> filteredGroups,
-    required List<Group> groups,
-    required List<Host> allHosts,
-  }) {
-    final slivers = <Widget>[];
-
-    // Groups that match by name, plus those containing a matching host.
-    final matchedGroupIds = {
-      for (final group in filteredGroups) group.id,
-      for (final host in filtered) ?host.groupId,
-    };
-    final matchedGroups = [
-      for (final group in groups)
-        if (matchedGroupIds.contains(group.id)) group,
-    ];
-
-    if (matchedGroups.isNotEmpty) {
-      slivers.add(const SliverToBoxAdapter(child: ListSectionHeader('Groups')));
-      slivers.add(_groupGrid(matchedGroups, allHosts));
-    }
-
-    if (filtered.isNotEmpty) {
-      slivers.add(const SliverToBoxAdapter(child: ListSectionHeader('Hosts')));
-      slivers.add(_hostGrid(filtered));
-    }
-
-    if (slivers.isEmpty) {
-      slivers.add(
-        const SliverFillRemaining(hasScrollBody: false, child: _NoResults()),
-      );
-    }
-
-    return CustomScrollView(
-      controller: _bandScrollController,
-      physics: _bandScrollPhysics,
-      slivers: slivers,
-    );
-  }
-
-  Widget _groupGrid(List<Group> groups, List<Host> hosts) {
-    return _sectionPadding(
-      SliverGrid(
-        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-          maxCrossAxisExtent: 300,
-          mainAxisExtent: 64,
-          mainAxisSpacing: 10,
-          crossAxisSpacing: 10,
-        ),
-        delegate: SliverChildBuilderDelegate((context, index) {
-          final group = groups[index];
-          final count = _groupHostCounts[group.id] ?? 0;
-          final key = _gKey(group.id);
-          final multi = _multiSelected.contains(key);
-          return _GroupCard(
-            key: _cardKey(key),
-            group: group,
-            hostCount: count,
-            selected:
-                multi || (_multiSelected.isEmpty && group.id == _selectedId),
-            inSelection: multi,
-            canConnectSelection: _canConnectSelection,
-            onSelect: () => _onGroupTap(group),
-            onConnectAll: () => _connectAllInGroup(group),
-            onConnectSelection: _connectSelection,
-            onDeleteSelection: _deleteSelection,
-            onOpen: () => setState(() {
-              // The search also filters the opened group. If it only matched
-              // the group's name, the group would look empty.
-              if (_query.isNotEmpty &&
-                  !_filterHosts(hosts).any((h) => h.groupId == group.id)) {
-                _searchController.clear();
-                _query = '';
-              }
-              _openGroupId = group.id;
-              _selectedId = null;
-              _multiSelected.clear();
-            }),
-            onEdit: () => showGroupEditor(ref, group: group),
-            onDuplicate: () async {
-              final choice = count == 0
-                  ? _DuplicateGroupChoice.groupOnly
-                  : await _confirmDuplicateGroup(context, group, count);
-              if (choice == null || !mounted) return;
-              await ref
-                  .read(appDatabaseProvider)
-                  .duplicateGroup(
-                    group,
-                    withHosts: choice == _DuplicateGroupChoice.withHosts,
-                  );
-            },
-            onDelete: () async {
-              final choice = await _confirmDeleteGroup(context, group);
-              if (choice == null || !mounted) return;
-              final db = ref.read(appDatabaseProvider);
-              if (choice == _DeleteGroupChoice.withHosts) {
-                await db.deleteHostsInGroup(group.id);
-              }
-              await db.deleteGroup(group.id);
-              if (mounted && _openGroupId == group.id) {
-                setState(() => _openGroupId = null);
-              }
-            },
-          );
-        }, childCount: groups.length),
-      ),
-    );
-  }
-
-  Future<_DuplicateGroupChoice?> _confirmDuplicateGroup(
-    BuildContext context,
-    Group group,
-    int hostCount,
-  ) {
-    const buttonText = TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600);
-    return showDialog<_DuplicateGroupChoice>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Duplicate group?'),
-        content: Text(
-          'Also copy the ${hostCount == 1 ? 'host' : '$hostCount hosts'} '
-          'inside "${group.name}"? Saved credentials are copied too.',
-        ),
-        actions: [
-          OutlinedButton(
-            style: OutlinedButton.styleFrom(textStyle: buttonText),
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(textStyle: buttonText),
-            onPressed: () =>
-                Navigator.of(context).pop(_DuplicateGroupChoice.groupOnly),
-            child: const Text('Group only'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(textStyle: buttonText),
-            onPressed: () =>
-                Navigator.of(context).pop(_DuplicateGroupChoice.withHosts),
-            child: const Text('Group with hosts'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<_DeleteGroupChoice?> _confirmDeleteGroup(
-    BuildContext context,
-    Group group,
-  ) {
-    return showDialog<_DeleteGroupChoice>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete group?'),
-        content: Text('What should happen to hosts inside "${group.name}"?'),
-        actions: [
-          OutlinedButton(
-            style: OutlinedButton.styleFrom(
-              textStyle: const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              textStyle: const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            onPressed: () =>
-                Navigator.of(context).pop(_DeleteGroupChoice.keepHosts),
-            child: const Text('Delete, keep hosts'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.danger,
-              foregroundColor: Colors.white,
-              textStyle: const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            onPressed: () =>
-                Navigator.of(context).pop(_DeleteGroupChoice.withHosts),
-            child: const Text('Delete with hosts'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  List<Host> _filterHosts(List<Host> hosts) {
-    final q = _query.trim().toLowerCase();
-    return hosts.where((h) {
-      if (_openGroupId != null && h.groupId != _openGroupId) return false;
-      if (q.isEmpty) return true;
-      return h.name.toLowerCase().contains(q) ||
-          h.address.toLowerCase().contains(q) ||
-          h.username.toLowerCase().contains(q) ||
-          h.tags.toLowerCase().contains(q) ||
-          h.protocol.toLowerCase().contains(q) ||
-          HostProtocol.fromId(h.protocol).label.toLowerCase().contains(q);
-    }).toList();
-  }
-
-  List<Group> _filterGroups(List<Group> groups) {
-    final q = _query.trim().toLowerCase();
-    if (q.isEmpty) return groups;
-    return groups.where((g) => g.name.toLowerCase().contains(q)).toList();
-  }
-
-  GlobalKey _cardKey(String key) =>
-      _cardKeys.putIfAbsent(key, () => GlobalKey());
-
-  bool _pointOverCard(Offset globalPosition) {
-    for (final key in _cardKeys.values) {
-      final box = key.currentContext?.findRenderObject() as RenderBox?;
-      if (box == null) continue;
-      final local = box.globalToLocal(globalPosition);
-      if (local.dx >= 0 &&
-          local.dy >= 0 &&
-          local.dx <= box.size.width &&
-          local.dy <= box.size.height) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  Rect _bandRectLocal() {
-    final box = _bandStackKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null || _bandStart == null || _bandCurrent == null) {
-      return Rect.zero;
-    }
-    final a = box.globalToLocal(_bandStart!);
-    final b = box.globalToLocal(_bandCurrent!);
-    return Rect.fromPoints(a, b);
-  }
-
-  void _onBandPointerDown(PointerDownEvent event) {
-    if ((event.buttons & 1) == 0) return;
-    if (_pointOverCard(event.position)) return;
-    if (_isTouch) {
-      _bandArmPosition = event.position;
-      _bandArmTimer?.cancel();
-      _bandArmTimer = Timer(const Duration(milliseconds: 350), () {
-        if (!mounted) return;
-        _startBand(_bandArmPosition);
-      });
-      return;
-    }
-    _startBand(event.position);
-  }
-
-  void _startBand(Offset position) {
-    _bandArmTimer?.cancel();
-    _bandArmTimer = null;
-    _bandStart = position;
-    _bandCurrent = position;
-    _bandMoved = false;
-    _banding = true;
-    _bandScrolled = false;
-    _bandStartScrollOffset = _bandScrollController.hasClients
-        ? _bandScrollController.position.pixels
-        : 0;
-    setState(() {});
-  }
-
-  void _cancelBandArm() {
-    _bandArmTimer?.cancel();
-    _bandArmTimer = null;
-  }
-
-  void _onBandPointerMove(PointerMoveEvent event) {
-    if (!_banding) {
-      if (_bandArmTimer != null &&
-          (event.position - _bandArmPosition).distance > 18) {
-        _cancelBandArm();
-      }
-      return;
-    }
-    if (_bandStart == null) return;
-    _updateBandScrollVelocity(event.position);
-    if ((event.position - _bandStart!).distance > 4) {
-      _bandMoved = true;
-      _bandCurrent = event.position;
-      _applyBandHits();
-    }
-  }
-
-  void _onBandPointerCancel(PointerCancelEvent event) {
-    _cancelBandArm();
-    _bandScrollTimer?.cancel();
-    _bandScrollTimer = null;
-    _bandScrollVelocity = 0;
-    if (!_banding) return;
-    _banding = false;
-    _bandStart = null;
-    _bandCurrent = null;
-    setState(() {});
-  }
-
-  void _applyBandHits() {
-    if (_bandScrollController.hasClients &&
-        _bandScrollController.position.pixels != _bandStartScrollOffset) {
-      _bandScrolled = true;
-    }
-    final replace =
-        !_bandScrolled && !HardwareKeyboard.instance.isControlPressed;
-    final next = _bandHitCards();
-    final newSet = replace ? next : {..._multiSelected, ...next};
-    if (!setEquals(newSet, _multiSelected)) {
-      setState(() {
-        _multiSelected
-          ..clear()
-          ..addAll(newSet);
-      });
-    } else {
-      setState(() {});
-    }
-  }
-
-  void _updateBandScrollVelocity(Offset position) {
-    final box = _bandStackKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null) return;
-    final local = box.globalToLocal(position);
-    const edge = 48.0;
-    final double velocity;
-    if (local.dy < edge) {
-      velocity = -(edge - local.dy) / edge * 14.0;
-    } else if (local.dy > box.size.height - edge) {
-      velocity = (local.dy - (box.size.height - edge)) / edge * 14.0;
-    } else {
-      velocity = 0;
-    }
-    if (velocity == _bandScrollVelocity) return;
-    _bandScrollVelocity = velocity;
-    if (velocity == 0) {
-      _bandScrollTimer?.cancel();
-      _bandScrollTimer = null;
-      return;
-    }
-    _bandScrollTimer ??= Timer.periodic(
-      const Duration(milliseconds: 16),
-      (_) => _bandScrollTick(),
-    );
-  }
-
-  void _bandScrollTick() {
-    if (!_banding ||
-        !_bandScrollController.hasClients ||
-        _bandScrollVelocity == 0) {
-      return;
-    }
-    final position = _bandScrollController.position;
-    final target = (position.pixels + _bandScrollVelocity).clamp(
-      0.0,
-      position.maxScrollExtent,
-    );
-    if (target == position.pixels) return;
-    _bandScrollController.jumpTo(target);
-    _applyBandHits();
-  }
-
-  void _onBandPointerUp(PointerUpEvent event) {
-    _cancelBandArm();
-    _bandScrollTimer?.cancel();
-    _bandScrollTimer = null;
-    _bandScrollVelocity = 0;
-    if (!_banding) return;
-    _banding = false;
-    _bandStart = null;
-    _bandCurrent = null;
-    if (!_bandMoved && _multiSelected.isNotEmpty) {
-      setState(_multiSelected.clear);
-    } else if (_bandMoved) {
-      setState(() {});
-    }
-  }
-
-  Set<String> _bandHitCards() {
-    if (_bandStart == null || _bandCurrent == null) return {};
-    var rect = Rect.fromPoints(_bandStart!, _bandCurrent!);
-    if (_bandScrollController.hasClients) {
-      final delta =
-          _bandScrollController.position.pixels - _bandStartScrollOffset;
-      if (delta > 0) {
-        rect = Rect.fromLTRB(
-          rect.left,
-          double.negativeInfinity,
-          rect.right,
-          rect.bottom,
-        );
-      } else if (delta < 0) {
-        rect = Rect.fromLTRB(rect.left, rect.top, rect.right, double.infinity);
-      }
-    }
-    final hits = <String>{};
-    for (final entry in _cardKeys.entries) {
-      final box = entry.value.currentContext?.findRenderObject() as RenderBox?;
-      if (box == null) continue;
-      final cardRect = box.localToGlobal(Offset.zero) & box.size;
-      if (cardRect.overlaps(rect)) hits.add(entry.key);
-    }
-    return hits;
-  }
-
-  void _onHostTap(Host host) {
-    final key = _hKey(host.id);
-    if (HardwareKeyboard.instance.isControlPressed) {
-      setState(() {
-        _multiSelected.contains(key)
-            ? _multiSelected.remove(key)
-            : _multiSelected.add(key);
-      });
-    } else if (_multiSelected.isNotEmpty) {
-      setState(() {
-        _multiSelected.clear();
-        _selectedId = host.id;
-      });
-    } else if (_isTouch) {
-      setState(() => _selectedId = host.id);
-      ref.read(hostEditorRequestProvider.notifier).state = HostEditorRequest(
-        hostId: host.id,
-      );
-    } else {
-      setState(() => _selectedId = host.id);
-    }
-  }
-
-  static bool get _isTouch =>
-      defaultTargetPlatform == TargetPlatform.android ||
-      defaultTargetPlatform == TargetPlatform.iOS;
-
-  ScrollPhysics? get _bandScrollPhysics =>
-      _isTouch && _banding ? const NeverScrollableScrollPhysics() : null;
-
-  void _onGroupTap(Group group) {
-    final key = _gKey(group.id);
-    if (HardwareKeyboard.instance.isControlPressed) {
-      setState(() {
-        _multiSelected.contains(key)
-            ? _multiSelected.remove(key)
-            : _multiSelected.add(key);
-      });
-    } else if (_multiSelected.isNotEmpty) {
-      setState(() {
-        _multiSelected.clear();
-        _selectedId = group.id;
-      });
-    } else {
-      setState(() => _selectedId = group.id);
-    }
-  }
-
-  Set<String> _selectedHostIds() {
-    final hosts = ref.read(scopedHostsProvider).valueOrNull ?? const <Host>[];
-    final ids = <String>{};
-    for (final key in _multiSelected) {
-      if (key.startsWith('h:')) {
-        ids.add(key.substring(2));
-      } else if (key.startsWith('g:')) {
-        final groupId = key.substring(2);
-        for (final host in hosts) {
-          if (host.groupId == groupId) ids.add(host.id);
-        }
-      }
-    }
-    return ids;
-  }
-
-  void _connectSelection() {
-    final hosts = ref.read(scopedHostsProvider).valueOrNull ?? const <Host>[];
-    final ids = _selectedHostIds();
-    for (final host in hosts) {
-      if (!ids.contains(host.id)) continue;
-      try {
-        connectSavedHost(context, ref, host);
-      } catch (_) {}
-    }
-  }
-
-  void _connectAllInGroup(Group group) {
+  void _openGroup(String? id) {
     setState(() {
-      _selectedId = group.id;
-      _multiSelected.clear();
+      // A group opens with everything in it, not only what was searched for.
+      if (id != null) {
+        _search.clear();
+        _query = '';
+      }
+      _openGroupId = id;
+      multiSelected.clear();
     });
-    final hosts = ref.read(scopedHostsProvider).valueOrNull ?? const <Host>[];
-    for (final host in hosts) {
-      if (host.groupId != group.id) continue;
-      try {
-        connectSavedHost(context, ref, host);
-      } catch (_) {}
-    }
+    if (pageScroll.hasClients) pageScroll.jumpTo(0);
   }
 
-  Future<void> _deleteSelection() {
-    return _deleteSelected(
-      ref.read(scopedHostsProvider).valueOrNull ?? const [],
-      ref.read(scopedGroupsProvider).valueOrNull ?? const [],
+  bool _matches(Host host) {
+    final q = _query.trim().toLowerCase();
+    return q.isEmpty ||
+        [
+          host.name,
+          host.address,
+          host.username,
+          host.tags,
+          host.notes,
+          host.protocol,
+        ].any((text) => text.toLowerCase().contains(q));
+  }
+
+  List<Host> _sorted(Iterable<Host> hosts, HostSort sort) {
+    int byName(Host a, Host b) =>
+        a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    final never = DateTime.fromMillisecondsSinceEpoch(0);
+    int byUse(Host a, Host b) {
+      final order = (b.lastConnected ?? never).compareTo(
+        a.lastConnected ?? never,
+      );
+      return order == 0 ? byName(a, b) : order;
+    }
+
+    return hosts.toList()..sort(sort == HostSort.name ? byName : byUse);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(hostEditorRequestProvider, (_, next) => _onHostRequest(next));
+    ref.listen(groupEditorRequestProvider, (_, next) => _onGroupRequest(next));
+
+    final hosts = ref.watch(scopedHostsProvider);
+    final groups = ref.watch(scopedGroupsProvider);
+    final identities = ref.watch(scopedIdentitiesProvider);
+    final error = hosts.error ?? groups.error ?? identities.error;
+    if (error != null) {
+      return EmptyPage(
+        icon: Icons.error_outline,
+        title: 'Could not load your hosts',
+        message: '$error',
+      );
+    }
+    if (!hosts.hasValue || !groups.hasValue || !identities.hasValue) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    _hosts = hosts.requireValue;
+    _groups = groups.requireValue;
+
+    final page = _page(context);
+    final panel = _panel(identities.requireValue);
+    anchorCards(
+      panelOpen: panel != null,
+      edited: switch (_editor) {
+        _Editor(:final id?, :final isGroup) =>
+          isGroup ? _groupKey(id) : _hostKey(id),
+        _ => null,
+      },
+    );
+    return PanelHost(
+      onClose: _closeEditor,
+      panel: panel,
+      child: pickArea(page),
     );
   }
 
-  Future<void> _deleteSelected(List<Host> hosts, List<Group> groups) async {
-    final selectedHosts = hosts
-        .where((h) => _multiSelected.contains(_hKey(h.id)))
-        .toList();
-    final selectedGroups = groups
-        .where((g) => _multiSelected.contains(_gKey(g.id)))
-        .toList();
-    if (selectedHosts.isEmpty && selectedGroups.isEmpty) return;
+  Widget? _panel(List<Identity> identities) {
+    final editor = _editor;
+    if (editor == null) return null;
+    final key = ValueKey((editor.isGroup, editor.id, editor.groupId));
+    if (editor.isGroup) {
+      final group = _groups.where((g) => g.id == editor.id).firstOrNull;
+      if (editor.id != null && group == null) return null;
+      return GroupPanel(
+        key: key,
+        group: group,
+        hosts: _hosts,
+        identities: identities,
+        onClose: _closeEditor,
+        onDelete: () => _deleteGroup(group!),
+      );
+    }
+    final host = _hosts.where((h) => h.id == editor.id).firstOrNull;
+    if (editor.id != null && host == null) return null;
+    return HostPanel(
+      key: key,
+      host: host,
+      groups: _groups,
+      identities: identities,
+      initialGroupId: editor.groupId,
+      onClose: _closeEditor,
+      onDelete: () => _deleteHost(host!),
+    );
+  }
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete selection?'),
-        content: Text(
-          selectedGroups.isEmpty
-              ? 'Delete ${selectedHosts.length} host(s)? This cannot be undone.'
-              : 'Delete ${selectedGroups.length} group(s) and '
-                    '${selectedHosts.length} host(s)? Hosts in groups stay, '
-                    'but lose their group. This cannot be undone.',
+  Widget _page(BuildContext context) {
+    final prefs = ref.watch(uiPrefsProvider);
+    final connected = ref.watch(connectedHostIdsProvider);
+    final openGroup = _groups.where((g) => g.id == _openGroupId).firstOrNull;
+    final here = openGroup == null
+        ? _hosts
+        : _hosts.where((h) => h.groupId == openGroup.id).toList();
+
+    final protocols = {for (final host in _hosts) host.protocol};
+    final filters = [
+      (_all, 'All'),
+      (_favorites, 'Favorites'),
+      if (protocols.length > 1)
+        for (final protocol in HostProtocol.values)
+          if (protocols.contains(protocol.id))
+            (protocol.id, protocolName(protocol)),
+    ];
+    if (!filters.any((filter) => filter.$1 == _filter)) _filter = _all;
+
+    final searching = _query.trim().isNotEmpty;
+    final list = _sorted(
+      here.where(
+        (host) =>
+            _matches(host) &&
+            (_filter == _all ||
+                (_filter == _favorites
+                    ? host.favorite
+                    : host.protocol == _filter)),
+      ),
+      prefs.hostSort,
+    );
+    // A search shows the groups with that name and those of the found hosts.
+    final found = {
+      if (searching)
+        for (final host in list) host.groupId,
+    };
+    final shownGroups = openGroup != null || _filter != _all
+        ? const <Group>[]
+        : [
+            for (final group in _groups)
+              if (found.contains(group.id) ||
+                  group.name.toLowerCase().contains(
+                    _query.trim().toLowerCase(),
+                  ))
+                group,
+          ];
+    syncPicked([
+      for (final group in shownGroups) _groupKey(group.id),
+      for (final host in list) _hostKey(host.id),
+    ]);
+
+    const groupGrid = CardGridDelegate(minWidth: 210, height: 70);
+    const hostGrid = CardGridDelegate(minWidth: 258, height: 112);
+    final side = AppPage.padding(context);
+    final Widget? message;
+    if (_hosts.isEmpty && _groups.isEmpty) {
+      message = EmptyPage(
+        icon: Icons.dns_outlined,
+        title: 'No hosts yet',
+        message:
+            'A host is a server you connect to. You only need its address to '
+            'start.',
+        action: FilledButton.icon(
+          onPressed: () => showHostEditor(ref),
+          icon: const Icon(Icons.add, size: 18),
+          label: const Text('Add your first host'),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.danger,
-              foregroundColor: Colors.white,
+      );
+    } else if (list.isNotEmpty || shownGroups.isNotEmpty) {
+      message = null;
+    } else if (searching) {
+      message = const NoResults();
+    } else if (_filter == _favorites) {
+      message = const NoResults(
+        'No favorites yet. Click the star on a host to add it.',
+      );
+    } else if (openGroup != null && here.isEmpty) {
+      message = EmptyPage(
+        icon: Icons.folder_open_outlined,
+        title: 'This group is empty',
+        message: 'New hosts you add here can use the sign-in of the group.',
+        action: FilledButton.icon(
+          onPressed: () => showHostEditor(ref, groupId: openGroup.id),
+          icon: const Icon(Icons.add, size: 18),
+          label: const Text('New host in this group'),
+        ),
+      );
+    } else {
+      message = const NoResults('No hosts of this kind here');
+    }
+
+    return AppPage(
+      controller: pageScroll,
+      anchor: cardAnchor,
+      physics: bandScrollPhysics,
+      title: openGroup?.name ?? 'Hosts',
+      subWidget: openGroup == null
+          ? null
+          : _GroupCrumb(count: here.length, onBack: () => _openGroup(null)),
+      sub:
+          '${plural(_hosts.length, 'host')}'
+          '${_groups.isEmpty ? '' : ' in ${plural(_groups.length, 'group')}'}',
+      actions: [
+        if (openGroup == null)
+          OutlinedButton.icon(
+            onPressed: () => showGroupEditor(ref),
+            icon: const Icon(Icons.create_new_folder_outlined, size: 17),
+            label: const Text('New group'),
+          )
+        else ...[
+          if (here.isNotEmpty)
+            OutlinedButton(
+              onPressed: () => _connect(here),
+              child: const Text('Connect to all'),
             ),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+          ToolButton(
+            icon: Icons.edit_outlined,
+            tooltip: 'Edit group',
+            size: 36,
+            onTap: () => showGroupEditor(ref, group: openGroup),
+          ),
+        ],
+        FilledButton.icon(
+          onPressed: () => showHostEditor(ref, groupId: openGroup?.id),
+          icon: const Icon(Icons.add, size: 18),
+          label: const Text('New host'),
+        ),
+      ],
+      search: SearchBox(
+        controller: _search,
+        hint: 'Search hosts, addresses, tags',
+        onChanged: (value) => setState(() => _query = value),
+      ),
+      filters: FilterChips(
+        options: filters,
+        value: _filter,
+        onChanged: (value) => setState(() => _filter = value),
+      ),
+      slivers: [
+        if (message != null)
+          SliverFillRemaining(hasScrollBody: false, child: message),
+        if (shownGroups.isNotEmpty) ...[
+          SliverPadding(
+            padding: side,
+            sliver: SliverToBoxAdapter(
+              child: SectionHeading(
+                'Groups',
+                count: shownGroups.length,
+                first: true,
+              ),
+            ),
+          ),
+          if (isPhone(context))
+            SliverToBoxAdapter(
+              child: SizedBox(
+                height: 70,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: side,
+                  itemCount: shownGroups.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 12),
+                  itemBuilder: (context, index) => SizedBox(
+                    width: 216,
+                    child: _groupCard(shownGroups[index], connected),
+                  ),
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: side,
+              sliver: AnchoredCards(
+                anchor: cardAnchor,
+                indexOf: (card) =>
+                    shownGroups.indexWhere((g) => _groupKey(g.id) == card),
+                grid: groupGrid,
+                sliver: SliverGrid.builder(
+                  gridDelegate: groupGrid,
+                  itemCount: shownGroups.length,
+                  itemBuilder: (context, index) =>
+                      _groupCard(shownGroups[index], connected),
+                ),
+              ),
+            ),
+        ],
+        if (list.isNotEmpty) ...[
+          SliverPadding(
+            padding: side,
+            sliver: SliverToBoxAdapter(
+              child: SectionHeading(
+                switch (_filter) {
+                  _all => 'Hosts',
+                  final filter =>
+                    filters.firstWhere((option) => option.$1 == filter).$2,
+                },
+                count: list.length,
+                first: shownGroups.isEmpty,
+                trailing: _ViewOptions(prefs: prefs),
+              ),
+            ),
+          ),
+          SliverPadding(
+            padding: side,
+            sliver: AnchoredCards(
+              anchor: cardAnchor,
+              indexOf: (card) =>
+                  list.indexWhere((host) => _hostKey(host.id) == card),
+              grid: prefs.hostList ? null : hostGrid,
+              sliver: prefs.hostList
+                  ? SliverListBox(
+                      itemCount: list.length,
+                      itemBuilder: (context, index) =>
+                          _hostRow(list[index], connected),
+                    )
+                  : SliverGrid.builder(
+                      gridDelegate: hostGrid,
+                      itemCount: list.length,
+                      itemBuilder: (context, index) =>
+                          _hostCard(list[index], connected),
+                    ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  bool _isSelected(String key, {required bool isGroup, required String id}) =>
+      multiSelected.contains(key) ||
+      (multiSelected.isEmpty &&
+          _editor?.id == id &&
+          _editor?.isGroup == isGroup);
+
+  void _hovered(HoveredEditKind kind, String id, bool hovered) {
+    final target = HoveredEditTarget(kind, id);
+    final notifier = ref.read(hoveredEditTargetProvider.notifier);
+    if (hovered) {
+      notifier.state = target;
+    } else if (notifier.state == target) {
+      notifier.state = null;
+    }
+  }
+
+  Widget _groupCard(Group group, Set<String> connected) {
+    final key = _groupKey(group.id);
+    final inside = _hosts.where((host) => host.groupId == group.id);
+    final on = inside.where((host) => connected.contains(host.id)).length;
+    return HoverCard(
+      key: bandCardKey(key),
+      selected: _isSelected(key, isGroup: true, id: group.id),
+      padding: const EdgeInsets.fromLTRB(13, 12, 9, 12),
+      onTap: () => tapCard(key, () => _openGroup(group.id)),
+      onMenu: (at) => _groupMenu(group, at),
+      onHover: (value) => _hovered(HoveredEditKind.group, group.id, value),
+      builder: (context, _) => Row(
+        children: [
+          IconTile(
+            Icons.folder_outlined,
+            color: group.color == null ? AppColors.folder : Color(group.color!),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: CardText(
+              group.name,
+              on > 0
+                  ? '$on of ${inside.length} connected'
+                  : plural(inside.length, 'host'),
+            ),
+          ),
+          MoreButton(onOpen: (at) => _groupMenu(group, at)),
+        ],
+      ),
+    );
+  }
+
+  Widget _hostCard(Host host, Set<String> connected) {
+    final key = _hostKey(host.id);
+    return HoverCard(
+      key: bandCardKey(key),
+      selected: _isSelected(key, isGroup: false, id: host.id),
+      onTap: () => tapCard(key, () => connectSavedHost(context, ref, host)),
+      onMenu: (at) => _hostMenu(host, at),
+      onHover: (value) => _hovered(HoveredEditKind.host, host.id, value),
+      builder: (context, hovered) => Stack(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 26),
+                  child: Row(
+                    children: [
+                      IconTile(hostIcon(host), color: hostColor(host, _groups)),
+                      const SizedBox(width: 12),
+                      Expanded(child: CardText(host.name, hostLogin(host))),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  height: 32,
+                  child: _hostFoot(host, connected, hovered),
+                ),
+              ],
+            ),
+          ),
+          Positioned(
+            top: 9,
+            right: 8,
+            child: ToolButton(
+              icon: host.favorite ? Icons.star : Icons.star_outline,
+              tooltip: host.favorite
+                  ? 'Remove from favorites'
+                  : 'Add to favorites',
+              color: host.favorite ? AppColors.star : AppColors.textFaint,
+              onTap: () => _toggleFavorite(host),
+            ),
           ),
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
-
-    final db = ref.read(appDatabaseProvider);
-    for (final host in selectedHosts) {
-      await db.deleteHost(host.id);
-    }
-    for (final group in selectedGroups) {
-      await db.deleteGroup(group.id);
-      if (mounted && _openGroupId == group.id) {
-        setState(() => _openGroupId = null);
-      }
-    }
-    if (mounted) {
-      setState(_multiSelected.clear);
-    }
   }
 
-  void _syncSelectionBar() {
-    final notifier = ref.read(selectionBarProvider.notifier);
-
-    if (ref.read(appSectionProvider) != AppSection.hosts) {
-      if (notifier.state != null) notifier.state = null;
-      return;
-    }
-    if (_multiSelected.isEmpty) {
-      if (notifier.state != null) notifier.state = null;
-      return;
-    }
-    final connectable = _selectedHostIds().length;
-    notifier.state = SelectionBarData(
-      count: _multiSelected.length,
-      actions: [
-        MultiSelectAction(
-          icon: Icons.terminal,
-          label: 'Connect',
-          onTap: connectable == 0 ? null : _connectSelection,
-        ),
-        MultiSelectAction(
-          icon: Icons.delete_outline,
-          label: 'Delete',
-          danger: true,
-          onTap: _deleteSelection,
-        ),
-      ],
-      onClose: () => setState(_multiSelected.clear),
-    );
-  }
-
-  void _scheduleSelectionBarSync() {
-    if (_selectionBarScheduled) return;
-    _selectionBarScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _selectionBarScheduled = false;
-      if (!mounted) return;
-      _syncSelectionBar();
-    });
-  }
-}
-
-class _SmallButton extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final bool primary;
-  final VoidCallback onTap;
-
-  const _SmallButton({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.primary = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    if (primary) {
-      return FilledButton.icon(
-        onPressed: onTap,
-        icon: Icon(icon, size: 15),
-        label: Text(label),
-        style: FilledButton.styleFrom(
-          minimumSize: const Size(0, 44),
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          textStyle: const TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
+  Widget _hostFoot(Host host, Set<String> connected, bool hovered) {
+    final tags = host.tags
+        .split(',')
+        .map((tag) => tag.trim())
+        .where((tag) => tag.isNotEmpty)
+        .join(', ');
+    final hasMouse = isDesktop;
+    return Row(
+      children: [
+        _protocolPill(host),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            tags,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
           ),
         ),
-      );
-    }
-    return OutlinedButton.icon(
-      onPressed: onTap,
-      icon: Icon(icon, size: 15),
-      label: Text(label),
-      style: OutlinedButton.styleFrom(
-        minimumSize: const Size(0, 44),
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-      ),
+        const SizedBox(width: 8),
+        if (!hovered) _hostState(host, connected),
+        if (hovered)
+          ToolButton(
+            icon: Icons.edit_outlined,
+            tooltip: 'Edit',
+            onTap: () => showHostEditor(ref, host: host),
+          ),
+        if (hovered || !hasMouse)
+          Transform.translate(
+            offset: const Offset(6, 0),
+            child: MoreButton(onOpen: (at) => _hostMenu(host, at)),
+          ),
+      ],
     );
   }
-}
 
-class _Breadcrumb extends StatelessWidget {
-  final String groupName;
-  final VoidCallback onBack;
+  Widget _protocolPill(Host host) {
+    final protocol = HostProtocol.fromId(host.protocol);
+    return Pill(
+      protocolName(protocol),
+      kind: protocol == HostProtocol.telnet ? PillKind.warn : PillKind.plain,
+    );
+  }
 
-  const _Breadcrumb({required this.groupName, required this.onBack});
+  Widget _hostState(Host host, Set<String> connected) {
+    if (connected.contains(host.id)) {
+      return const Pill('Connected', kind: PillKind.ok);
+    }
+    return Text(
+      host.lastConnected == null ? 'Never used' : timeAgo(host.lastConnected!),
+      style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+    );
+  }
 
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 40,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14),
+  Widget _hostRow(Host host, Set<String> connected) {
+    final key = _hostKey(host.id);
+    final group = _groups.where((g) => g.id == host.groupId).firstOrNull;
+    return LayoutBuilder(
+      key: bandCardKey(key),
+      builder: (context, constraints) => ListRow(
+        selected: _isSelected(key, isGroup: false, id: host.id),
+        onTap: () => tapCard(key, () => connectSavedHost(context, ref, host)),
+        onMenu: (at) => _hostMenu(host, at),
+        onHover: (value) => _hovered(HoveredEditKind.host, host.id, value),
         child: Row(
           children: [
-            InkWell(
-              onTap: onBack,
-              borderRadius: BorderRadius.circular(6),
-              child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.arrow_back_ios_new,
-                      size: 13,
-                      color: AppColors.textSecondary,
-                    ),
-                    SizedBox(width: 6),
-                    Text(
-                      'Groups',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+            IconTile(
+              hostIcon(host),
+              color: hostColor(host, _groups),
+              small: true,
             ),
-            const SizedBox(width: 6),
-            Icon(Icons.chevron_right, size: 16, color: AppColors.textFaint),
-            const SizedBox(width: 6),
+            const SizedBox(width: 13),
             Expanded(
-              child: Text(
-                groupName,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.accent,
-                ),
+              child: CardText(
+                host.name,
+                hostLogin(host),
+                titleSize: 13.5,
+                trailing: host.favorite
+                    ? const Icon(Icons.star, size: 14, color: AppColors.star)
+                    : null,
               ),
             ),
+            if (constraints.maxWidth >= 700)
+              SizedBox(
+                width: 150,
+                child: Text(
+                  group?.name ?? '',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ),
+            if (constraints.maxWidth >= 500)
+              SizedBox(
+                width: 78,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: _protocolPill(host),
+                ),
+              ),
+            SizedBox(
+              width: 100,
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: _hostState(host, connected),
+              ),
+            ),
+            const SizedBox(width: 6),
+            MoreButton(onOpen: (at) => _hostMenu(host, at)),
           ],
         ),
       ),
     );
   }
-}
 
-class _GroupCard extends ConsumerStatefulWidget {
-  final Group group;
-  final int hostCount;
-  final bool selected;
+  List<Host> get _pickedHosts => [
+    for (final host in _hosts)
+      if (multiSelected.contains(_hostKey(host.id)) ||
+          (host.groupId != null &&
+              multiSelected.contains(_groupKey(host.groupId!))))
+        host,
+  ];
 
-  final bool inSelection;
-  final bool canConnectSelection;
-  final VoidCallback onSelect;
-
-  final VoidCallback onConnectAll;
-
-  final VoidCallback onConnectSelection;
-
-  final VoidCallback onDeleteSelection;
-  final VoidCallback onOpen;
-  final VoidCallback onEdit;
-  final VoidCallback onDuplicate;
-  final VoidCallback onDelete;
-
-  const _GroupCard({
-    super.key,
-    required this.group,
-    required this.hostCount,
-    required this.selected,
-    required this.inSelection,
-    required this.canConnectSelection,
-    required this.onSelect,
-    required this.onConnectAll,
-    required this.onConnectSelection,
-    required this.onDeleteSelection,
-    required this.onOpen,
-    required this.onEdit,
-    required this.onDuplicate,
-    required this.onDelete,
-  });
-
-  @override
-  ConsumerState<_GroupCard> createState() => _GroupCardState();
-}
-
-class _GroupCardState extends ConsumerState<_GroupCard> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final group = widget.group;
-    return MouseRegion(
-      onEnter: (_) {
-        setState(() => _hovered = true);
-        ref.read(hoveredEditTargetProvider.notifier).state = HoveredEditTarget(
-          HoveredEditKind.group,
-          group.id,
-        );
-      },
-      onExit: (_) {
-        setState(() => _hovered = false);
-        final t = HoveredEditTarget(HoveredEditKind.group, group.id);
-        if (ref.read(hoveredEditTargetProvider) == t) {
-          ref.read(hoveredEditTargetProvider.notifier).state = null;
-        }
-      },
-      child: GestureDetector(
-        onLongPressStart: (details) =>
-            _showContextMenu(context, details.globalPosition),
-        child: InkWell(
-          onTap: widget.onSelect,
-          onDoubleTap: widget.onOpen,
-          onSecondaryTapDown: (details) =>
-              _showContextMenu(context, details.globalPosition),
-          borderRadius: BorderRadius.circular(9),
-          child: Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: widget.selected ? AppColors.surfaceAlt : AppColors.card,
-              borderRadius: BorderRadius.circular(9),
-              border: Border.all(
-                color: widget.selected
-                    ? AppColors.accentBorder
-                    : AppColors.border,
-                width: widget.selected ? 1.4 : 1,
-              ),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 28,
-                  height: 28,
-                  decoration: BoxDecoration(
-                    color: AppColors.accentMuted,
-                    borderRadius: BorderRadius.circular(7),
-                  ),
-                  child: Icon(
-                    Icons.folder_outlined,
-                    size: 15,
-                    color: AppColors.accent,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        group.name,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        widget.hostCount == 1
-                            ? '1 host'
-                            : '${widget.hostCount} hosts',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: AppColors.textFaint,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 6),
-                if (_hovered)
-                  _CardActionButton(
-                    icon: Icons.edit_outlined,
-                    tooltip: 'Edit Group',
-                    onTap: widget.onEdit,
-                  )
-                else
-                  const SizedBox(width: 28),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _showContextMenu(BuildContext context, Offset position) async {
-    final action = await showContextMenuAt<String>(
-      context: context,
-      globalPosition: position,
-      items: [
-        if (widget.inSelection)
-          if (widget.canConnectSelection)
-            const PopupMenuItem(
-              value: 'connectSelection',
-              child: _MenuItemRow(
-                icon: Icons.play_arrow_outlined,
-                label: 'Connect selection',
-              ),
-            ),
-        if (widget.inSelection)
-          const PopupMenuItem(
-            value: 'deleteSelection',
-            child: _MenuItemRow(
-              icon: Icons.delete_outline,
-              label: 'Delete selection',
-              danger: true,
-            ),
-          )
-        else ...[
-          const PopupMenuItem(
-            value: 'connectAll',
-            child: _MenuItemRow(
-              icon: Icons.play_arrow_outlined,
-              label: 'Connect to all hosts',
-            ),
-          ),
-          const PopupMenuItem(
-            value: 'open',
-            child: _MenuItemRow(
-              icon: Icons.folder_open_outlined,
-              label: 'Open',
-            ),
-          ),
-          const PopupMenuItem(
-            value: 'rename',
-            child: _MenuItemRow(icon: Icons.edit_outlined, label: 'Rename'),
-          ),
-          const PopupMenuItem(
-            value: 'duplicate',
-            child: _MenuItemRow(
-              icon: Icons.content_copy_outlined,
-              label: 'Duplicate',
-            ),
-          ),
-          const PopupMenuItem(
-            value: 'delete',
-            child: _MenuItemRow(
-              icon: Icons.delete_outline,
-              label: 'Delete',
-              danger: true,
-            ),
-          ),
-        ],
-      ],
-    );
-    if (!context.mounted) return;
-    switch (action) {
-      case 'connectAll':
-        widget.onConnectAll();
-      case 'connectSelection':
-        widget.onConnectSelection();
-      case 'deleteSelection':
-        widget.onDeleteSelection();
-      case 'open':
-        widget.onOpen();
-      case 'rename':
-        widget.onEdit();
-      case 'duplicate':
-        widget.onDuplicate();
-      case 'delete':
-        widget.onDelete();
+  void _connect(List<Host> hosts) {
+    clearPicked();
+    for (final host in hosts) {
+      connectSavedHost(context, ref, host);
     }
   }
-}
 
-class _CardActionButton extends StatefulWidget {
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
+  void _connectPicked() => _connect(_pickedHosts);
 
-  const _CardActionButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-  });
+  Future<void> _toggleFavorite(Host host) =>
+      _db.upsertHost(host.copyWith(favorite: !host.favorite).toCompanion(true));
 
-  @override
-  State<_CardActionButton> createState() => _CardActionButtonState();
-}
-
-class _CardActionButtonState extends State<_CardActionButton> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: widget.tooltip,
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        cursor: SystemMouseCursors.click,
-
-        child: Listener(
-          behavior: HitTestBehavior.opaque,
-          onPointerDown: (_) => widget.onTap(),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 100),
-            width: 28,
-            height: 28,
-            decoration: BoxDecoration(
-              color: _hovered ? AppColors.cardHover : AppColors.surfaceAlt,
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                color: _hovered ? AppColors.accentBorder : AppColors.border,
-              ),
-            ),
-            child: Icon(
-              widget.icon,
-              size: 13.5,
-              color: _hovered ? AppColors.accent : AppColors.textSecondary,
-            ),
-          ),
-        ),
+  List<PopupMenuEntry<String>> get _pickedMenu => [
+    if (_pickedHosts.isNotEmpty)
+      const AppMenuItem(
+        value: 'connectPicked',
+        icon: Icons.terminal,
+        label: 'Connect to selected',
       ),
+    const AppMenuItem(
+      value: 'clear',
+      icon: Icons.close,
+      label: 'Clear selection',
+    ),
+    const PopupMenuDivider(),
+    const AppMenuItem(
+      value: 'deletePicked',
+      icon: Icons.delete_outline,
+      label: 'Delete selected',
+      danger: true,
+    ),
+  ];
+
+  void _onPickedAction(String? action) {
+    switch (action) {
+      case 'connectPicked':
+        _connectPicked();
+      case 'clear':
+        clearPicked();
+      case 'deletePicked':
+        _deletePicked();
+    }
+  }
+
+  Future<void> _hostMenu(Host host, Offset at) async {
+    final key = _hostKey(host.id);
+    final action = await showContextMenuAt<String>(
+      context: context,
+      globalPosition: at,
+      items: multiSelected.contains(key)
+          ? _pickedMenu
+          : [
+              const AppMenuItem(
+                value: 'connect',
+                icon: Icons.terminal,
+                label: 'Connect',
+              ),
+              const AppMenuItem(
+                value: 'edit',
+                icon: Icons.edit_outlined,
+                label: 'Edit',
+              ),
+              const AppMenuItem(
+                value: 'duplicate',
+                icon: Icons.content_copy_outlined,
+                label: 'Duplicate',
+              ),
+              AppMenuItem(
+                value: 'favorite',
+                icon: host.favorite ? Icons.star_outline : Icons.star,
+                label: host.favorite
+                    ? 'Remove from favorites'
+                    : 'Add to favorites',
+              ),
+              CardPicking.selectMenuItem,
+              const PopupMenuDivider(),
+              const AppMenuItem(
+                value: 'delete',
+                icon: Icons.delete_outline,
+                label: 'Delete',
+                danger: true,
+              ),
+            ],
     );
+    if (!mounted) return;
+    switch (action) {
+      case 'connect':
+        await connectSavedHost(context, ref, host);
+      case 'edit':
+        showHostEditor(ref, host: host);
+      case 'duplicate':
+        await _db.duplicateHost(host);
+      case 'favorite':
+        await _toggleFavorite(host);
+      case 'select':
+        togglePicked(key);
+      case 'delete':
+        await _deleteHost(host);
+      default:
+        _onPickedAction(action);
+    }
+  }
+
+  Future<void> _groupMenu(Group group, Offset at) async {
+    final key = _groupKey(group.id);
+    final inside = _hosts.where((host) => host.groupId == group.id).toList();
+    final action = await showContextMenuAt<String>(
+      context: context,
+      globalPosition: at,
+      items: multiSelected.contains(key)
+          ? _pickedMenu
+          : [
+              const AppMenuItem(
+                value: 'open',
+                icon: Icons.folder_open_outlined,
+                label: 'Open',
+              ),
+              if (inside.isNotEmpty)
+                const AppMenuItem(
+                  value: 'connect',
+                  icon: Icons.terminal,
+                  label: 'Connect to all hosts',
+                ),
+              const AppMenuItem(
+                value: 'add',
+                icon: Icons.add,
+                label: 'New host in this group',
+              ),
+              const AppMenuItem(
+                value: 'edit',
+                icon: Icons.edit_outlined,
+                label: 'Edit',
+              ),
+              const AppMenuItem(
+                value: 'duplicate',
+                icon: Icons.content_copy_outlined,
+                label: 'Duplicate',
+              ),
+              CardPicking.selectMenuItem,
+              const PopupMenuDivider(),
+              const AppMenuItem(
+                value: 'delete',
+                icon: Icons.delete_outline,
+                label: 'Delete',
+                danger: true,
+              ),
+            ],
+    );
+    if (!mounted) return;
+    switch (action) {
+      case 'open':
+        _openGroup(group.id);
+      case 'connect':
+        _connect(inside);
+      case 'add':
+        showHostEditor(ref, groupId: group.id);
+      case 'edit':
+        showGroupEditor(ref, group: group);
+      case 'duplicate':
+        await _duplicateGroup(group, inside.length);
+      case 'select':
+        togglePicked(key);
+      case 'delete':
+        await _deleteGroup(group);
+      default:
+        _onPickedAction(action);
+    }
+  }
+
+  /// Asks what to do with the hosts of a group.
+  Future<_GroupChoice?> _askAboutHosts({
+    required String title,
+    required String message,
+    required String withHosts,
+    required String groupOnly,
+    bool danger = false,
+  }) => showDialog<_GroupChoice>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(title),
+      content: Text(message),
+      actions: [
+        OutlinedButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: danger ? dangerButtonStyle() : null,
+          onPressed: () => Navigator.of(context).pop(_GroupChoice.withHosts),
+          child: Text(withHosts),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_GroupChoice.groupOnly),
+          child: Text(groupOnly),
+        ),
+      ],
+    ),
+  );
+
+  Future<void> _duplicateGroup(Group group, int hostCount) async {
+    final choice = hostCount == 0
+        ? _GroupChoice.groupOnly
+        : await _askAboutHosts(
+            title: 'Duplicate group?',
+            message:
+                'Also copy the ${plural(hostCount, 'host')} in '
+                '"${group.name}"? Saved passwords are copied too.',
+            withHosts: 'Group and hosts',
+            groupOnly: 'Only the group',
+          );
+    if (choice == null) return;
+    await _db.duplicateGroup(
+      group,
+      withHosts: choice == _GroupChoice.withHosts,
+    );
+  }
+
+  Future<void> _deleteGroup(Group group) async {
+    final inside = _hosts.where((host) => host.groupId == group.id).length;
+    if (inside == 0) {
+      final confirmed = await confirmDanger(
+        context,
+        title: 'Delete group?',
+        message: 'Delete "${group.name}"? It has no hosts in it.',
+      );
+      if (confirmed) await _db.deleteGroup(group.id);
+      return;
+    }
+    final choice = await _askAboutHosts(
+      title: 'Delete group?',
+      message:
+          '"${group.name}" has ${plural(inside, 'host')} in it. What should '
+          'happen to ${inside == 1 ? 'it' : 'them'}?',
+      withHosts: 'Delete the hosts too',
+      groupOnly: 'Keep the hosts',
+      danger: true,
+    );
+    if (choice == null) return;
+    if (choice == _GroupChoice.withHosts) {
+      await _db.deleteHostsInGroup(group.id);
+    }
+    await _db.deleteGroup(group.id);
+  }
+
+  Future<void> _deleteHost(Host host) async {
+    final confirmed = await confirmDanger(
+      context,
+      title: 'Delete host?',
+      message: 'Delete "${host.name}"? This cannot be undone.',
+    );
+    if (confirmed) await _db.deleteHost(host.id);
+  }
+
+  Future<void> _deletePicked() async {
+    final hosts = [
+      for (final host in _hosts)
+        if (multiSelected.contains(_hostKey(host.id))) host.id,
+    ];
+    final groups = [
+      for (final group in _groups)
+        if (multiSelected.contains(_groupKey(group.id))) group.id,
+    ];
+    if (hosts.isEmpty && groups.isEmpty) return;
+    final what = [
+      if (groups.isNotEmpty) plural(groups.length, 'group'),
+      if (hosts.isNotEmpty) plural(hosts.length, 'host'),
+    ].join(' and ');
+    final confirmed = await confirmDanger(
+      context,
+      title: 'Delete selected?',
+      message:
+          'Delete $what? '
+          '${groups.isEmpty ? '' : 'Other hosts in the groups stay, without a '
+                    'group. '}'
+          'This cannot be undone.',
+    );
+    if (!confirmed) return;
+    for (final id in hosts) {
+      await _db.deleteHost(id);
+    }
+    for (final id in groups) {
+      await _db.deleteGroup(id);
+    }
+    if (mounted) clearPicked();
   }
 }
 
-class _MenuItemRow extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final bool danger;
+/// "All hosts · 3 hosts" below the name of an opened group.
+class _GroupCrumb extends StatelessWidget {
+  const _GroupCrumb({required this.count, required this.onBack});
 
-  const _MenuItemRow({
-    required this.icon,
-    required this.label,
-    this.danger = false,
-  });
+  final int count;
+  final VoidCallback onBack;
 
   @override
   Widget build(BuildContext context) {
     return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(
-          icon,
-          size: 16,
-          color: danger ? AppColors.danger : AppColors.accent,
+        InkWell(
+          onTap: onBack,
+          borderRadius: BorderRadius.circular(6),
+          child: Row(
+            children: [
+              Icon(Icons.arrow_back, size: 15, color: AppColors.accent),
+              const SizedBox(width: 5),
+              Text(
+                'All hosts',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: mediumWeight,
+                  color: AppColors.accent,
+                ),
+              ),
+            ],
+          ),
         ),
-        const SizedBox(width: 10),
-        Text(label, style: const TextStyle(fontSize: 13)),
+        Text(
+          ' · ${plural(count, 'host')}',
+          style: TextStyle(fontSize: 13.5, color: AppColors.textSecondary),
+        ),
       ],
     );
   }
 }
 
-class _HostCard extends ConsumerStatefulWidget {
-  final Host host;
-  final bool selected;
-  final bool inSelection;
-  final bool canConnectSelection;
-  final VoidCallback onSelect;
+/// The order of the hosts, and cards or a list.
+class _ViewOptions extends StatelessWidget {
+  const _ViewOptions({required this.prefs});
 
-  final VoidCallback onConnectSelection;
-
-  final VoidCallback onDeleteSelection;
-
-  const _HostCard({
-    super.key,
-    required this.host,
-    required this.selected,
-    required this.inSelection,
-    required this.canConnectSelection,
-    required this.onSelect,
-    required this.onConnectSelection,
-    required this.onDeleteSelection,
-  });
-
-  @override
-  ConsumerState<_HostCard> createState() => _HostCardState();
-}
-
-class _HostCardState extends ConsumerState<_HostCard> {
-  bool _hovered = false;
-
-  Host get host => widget.host;
+  final UiPrefs prefs;
 
   @override
   Widget build(BuildContext context) {
-    final host = widget.host;
-    final accent = host.color != null ? Color(host.color!) : AppColors.accent;
-
-    return MouseRegion(
-      onEnter: (_) {
-        setState(() => _hovered = true);
-        ref.read(hoveredEditTargetProvider.notifier).state = HoveredEditTarget(
-          HoveredEditKind.host,
-          host.id,
-        );
-      },
-      onExit: (_) {
-        setState(() => _hovered = false);
-        final t = HoveredEditTarget(HoveredEditKind.host, host.id);
-        if (ref.read(hoveredEditTargetProvider) == t) {
-          ref.read(hoveredEditTargetProvider.notifier).state = null;
-        }
-      },
-      child: ListCard(
-        icon: hostProtocolIcon(host),
-        iconTooltip: hostProtocolTooltip(host),
-        iconColor: accent,
-        title: host.name,
-        titleTrailing: host.favorite
-            ? const Icon(Icons.star, size: 12, color: AppColors.warning)
-            : null,
-        subtitle: host.username.isNotEmpty
-            ? '${host.username}@${host.address}'
-            : host.address,
-        selected: widget.selected,
-        reserveAction: true,
-        action: _hovered
-            ? _CardActionButton(
-                icon: Icons.edit_outlined,
-                tooltip: 'Edit host',
-                onTap: () =>
-                    ref.read(hostEditorRequestProvider.notifier).state =
-                        HostEditorRequest(hostId: host.id),
-              )
-            : null,
-        onTap: widget.onSelect,
-        onDoubleTap: () => connectSavedHost(context, ref, host),
-        onLongPress: (position) => _showContextMenu(context, ref, position),
-        onSecondaryTapDown: (position) =>
-            _showContextMenu(context, ref, position),
-      ),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        MenuButton(
+          tooltip: 'Sort hosts',
+          options: [for (final sort in HostSort.values) (sort, sort.label)],
+          value: prefs.hostSort,
+          onChanged: prefs.setHostSort,
+        ),
+        const SizedBox(width: 8),
+        ToolButton(
+          icon: Icons.grid_view_outlined,
+          tooltip: 'Show as cards',
+          selected: !prefs.hostList,
+          onTap: () => prefs.setHostList(false),
+        ),
+        const SizedBox(width: 4),
+        ToolButton(
+          icon: Icons.list,
+          tooltip: 'Show as a list',
+          selected: prefs.hostList,
+          onTap: () => prefs.setHostList(true),
+        ),
+      ],
     );
   }
-
-  Future<void> _showContextMenu(
-    BuildContext context,
-    WidgetRef ref,
-    Offset position,
-  ) async {
-    final action = await showContextMenuAt<String>(
-      context: context,
-      globalPosition: position,
-      items: widget.inSelection
-          ? [
-              if (widget.canConnectSelection)
-                const PopupMenuItem(
-                  value: 'connectSelection',
-                  child: _MenuItemRow(
-                    icon: Icons.play_arrow_outlined,
-                    label: 'Connect selection',
-                  ),
-                ),
-              const PopupMenuItem(
-                value: 'deleteSelection',
-                child: _MenuItemRow(
-                  icon: Icons.delete_outline,
-                  label: 'Delete selection',
-                  danger: true,
-                ),
-              ),
-            ]
-          : const [
-              PopupMenuItem(
-                value: 'connect',
-                child: _MenuItemRow(
-                  icon: Icons.play_arrow_outlined,
-                  label: 'Connect',
-                ),
-              ),
-              PopupMenuItem(
-                value: 'edit',
-                child: _MenuItemRow(icon: Icons.edit_outlined, label: 'Edit'),
-              ),
-              PopupMenuItem(
-                value: 'duplicate',
-                child: _MenuItemRow(
-                  icon: Icons.content_copy_outlined,
-                  label: 'Duplicate',
-                ),
-              ),
-              PopupMenuItem(
-                value: 'delete',
-                child: _MenuItemRow(
-                  icon: Icons.delete_outline,
-                  label: 'Delete',
-                  danger: true,
-                ),
-              ),
-            ],
-    );
-    if (!context.mounted) return;
-    switch (action) {
-      case 'connectSelection':
-        widget.onConnectSelection();
-      case 'deleteSelection':
-        widget.onDeleteSelection();
-      case 'connect':
-        await connectSavedHost(context, ref, host);
-      case 'edit':
-        ref.read(hostEditorRequestProvider.notifier).state = HostEditorRequest(
-          hostId: host.id,
-        );
-      case 'duplicate':
-        await ref.read(appDatabaseProvider).duplicateHost(host);
-      case 'delete':
-        await _confirmDelete(context, ref);
-    }
-  }
-
-  Future<void> _confirmDelete(BuildContext context, WidgetRef ref) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete host?'),
-        content: Text('Delete "${host.name}"? This cannot be undone.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.danger,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true) {
-      await ref.read(appDatabaseProvider).deleteHost(host.id);
-    }
-  }
-}
-
-class _EmptyState extends ConsumerWidget {
-  const _EmptyState();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 64,
-            height: 64,
-            decoration: BoxDecoration(
-              color: AppColors.accentMuted,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: AppColors.accentBorder),
-            ),
-            child: Icon(Icons.dns_outlined, size: 30, color: AppColors.accent),
-          ),
-          const SizedBox(height: 16),
-          const Text(
-            'No hosts yet',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Add your first host to start connecting.',
-            style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
-          ),
-          const SizedBox(height: 16),
-          FilledButton.icon(
-            onPressed: () => showHostEditor(ref),
-            icon: const Icon(Icons.add, size: 16),
-            label: const Text('Add your first host'),
-            style: FilledButton.styleFrom(
-              minimumSize: const Size(0, 44),
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              textStyle: const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _GroupEmptyState extends StatelessWidget {
-  final String groupName;
-  final VoidCallback onAddHost;
-
-  const _GroupEmptyState({required this.groupName, required this.onAddHost});
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 56,
-            height: 56,
-            decoration: BoxDecoration(
-              color: AppColors.accentMuted,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Icon(
-              Icons.folder_open_outlined,
-              size: 26,
-              color: AppColors.accent,
-            ),
-          ),
-          const SizedBox(height: 14),
-          Text(
-            '"$groupName" is empty',
-            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            'Add a host to this group to see it here.',
-            style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
-          ),
-          const SizedBox(height: 14),
-          FilledButton.icon(
-            onPressed: onAddHost,
-            icon: const Icon(Icons.add, size: 15),
-            label: const Text('New host in this group'),
-            style: FilledButton.styleFrom(
-              minimumSize: const Size(0, 44),
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              textStyle: const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _NoResults extends StatelessWidget {
-  const _NoResults();
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.search_off, size: 40, color: AppColors.textFaint),
-          const SizedBox(height: 12),
-          Text(
-            'No hosts match your search',
-            style: TextStyle(fontSize: 14, color: AppColors.textSecondary),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-IconData protocolIcon(HostProtocol protocol) {
-  switch (protocol) {
-    case HostProtocol.ssh:
-    case HostProtocol.telnet:
-      return Icons.terminal;
-    case HostProtocol.rdp:
-      return Icons.desktop_windows_outlined;
-    case HostProtocol.vnc:
-      return Icons.monitor_outlined;
-  }
-}
-
-IconData hostProtocolIcon(Host host) {
-  final protocol = HostProtocol.fromId(host.protocol);
-  if (protocol == HostProtocol.ssh) return osIcon(host.os);
-  return protocolIcon(protocol);
-}
-
-String hostProtocolTooltip(Host host) {
-  final protocol = HostProtocol.fromId(host.protocol);
-  if (protocol == HostProtocol.ssh) return host.os ?? 'SSH';
-  return protocol.label;
-}
-
-IconData osIcon(String? os) {
-  if (os == null) return Icons.dns_outlined;
-  final lower = os.toLowerCase();
-  if (lower.contains('windows') ||
-      lower.contains('mingw') ||
-      lower.contains('cygwin') ||
-      lower.contains('msys')) {
-    return FontAwesomeIcons.windows.data;
-  }
-  if (lower.contains('mac') || lower.contains('darwin')) {
-    return FontAwesomeIcons.apple.data;
-  }
-  if (lower.contains('ubuntu')) return FontAwesomeIcons.ubuntu.data;
-  if (lower.contains('debian')) return FontAwesomeIcons.debian.data;
-  if (lower.contains('fedora')) return FontAwesomeIcons.fedora.data;
-  if (lower.contains('arch')) return FontAwesomeIcons.linux.data;
-  if (lower.contains('centos')) return FontAwesomeIcons.centos.data;
-  if (lower.contains('red hat')) return FontAwesomeIcons.redhat.data;
-  if (lower.contains('freebsd')) return FontAwesomeIcons.freebsd.data;
-  if (lower.contains('alpine')) return FontAwesomeIcons.mountainSun.data;
-  if (lower.contains('android')) return FontAwesomeIcons.android.data;
-  if (lower.contains('linux')) return FontAwesomeIcons.linux.data;
-  return Icons.dns_outlined;
 }

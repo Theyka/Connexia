@@ -3,12 +3,35 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../state/providers.dart';
 import '../theme/app_colors.dart';
+import '../utils/formats.dart';
+import 'kit.dart';
+import 'settings_box.dart';
+import 'side_panel.dart';
 
+/// The rows of a table are counted under its name in the database.
+const _totals = [
+  ('hosts', 'Hosts'),
+  ('groups', 'Groups'),
+  ('identities', 'Keys'),
+  ('snippets', 'Snippets'),
+  ('known_hosts', 'Known hosts'),
+  ('session_logs', 'Logged sessions'),
+];
+
+/// What an export can hold: the name in the file, on screen, and for one.
+const _exports = [
+  ('hosts', 'Hosts', 'host'),
+  ('groups', 'Groups', 'group'),
+  ('keys', 'SSH keys', 'key'),
+  ('snippets', 'Snippets', 'snippet'),
+  ('knownHosts', 'Known hosts', 'known host'),
+];
+
+/// Settings > Your data: how much there is, where it is, and the export.
 class DatabaseSettingsPanel extends ConsumerStatefulWidget {
   const DatabaseSettingsPanel({super.key});
 
@@ -18,48 +41,9 @@ class DatabaseSettingsPanel extends ConsumerStatefulWidget {
 }
 
 class _DatabaseSettingsPanelState extends ConsumerState<DatabaseSettingsPanel> {
-  static const _dataTiles = [
-    ('hosts', 'Hosts', Icons.dns_outlined),
-    ('groups', 'Groups', Icons.folder_outlined),
-    ('identities', 'Keys', Icons.key_outlined),
-    ('snippets', 'Snippets', Icons.code),
-    ('known_hosts', 'Known hosts', Icons.verified_user_outlined),
-    ('session_logs', 'Session logs', Icons.history),
-  ];
-
-  static const _exportOptions = [
-    (
-      'hosts',
-      'Hosts',
-      Icons.dns_outlined,
-      'Addresses, credentials, groups and notes for every saved host',
-    ),
-    (
-      'groups',
-      'Groups',
-      Icons.folder_outlined,
-      'Group structure and their shared settings',
-    ),
-    (
-      'keys',
-      'SSH keys',
-      Icons.key_outlined,
-      'Private key files, passphrases and certificates',
-    ),
-    ('snippets', 'Snippets', Icons.code, 'Saved command snippets'),
-    (
-      'knownHosts',
-      'Known hosts',
-      Icons.verified_user_outlined,
-      'Host key fingerprints of servers you have connected to',
-    ),
-  ];
-
   String? _path;
-  int? _mainSize;
-  int? _walSize;
-  Map<String, int>? _tableRows;
-  bool _loading = true;
+  int _bytes = 0;
+  Map<String, int> _rows = const {};
   String? _error;
 
   @override
@@ -69,517 +53,243 @@ class _DatabaseSettingsPanelState extends ConsumerState<DatabaseSettingsPanel> {
   }
 
   Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
     try {
       final db = ref.read(appDatabaseProvider);
-      final path = await db.databaseFilePath();
       final rows = await db.tableRowCounts();
-      final mainFile = File(path);
-      final walFile = File('$path-wal');
+      final path = await db.databaseFilePath();
+      var bytes = 0;
+      // Recent changes are in a second file until they are merged.
+      for (final file in [File(path), File('$path-wal')]) {
+        if (file.existsSync()) bytes += file.lengthSync();
+      }
       if (!mounted) return;
       setState(() {
+        _error = null;
+        _rows = rows;
         _path = path;
-        _mainSize = mainFile.existsSync() ? mainFile.lengthSync() : 0;
-        _walSize = walFile.existsSync() ? walFile.lengthSync() : null;
-        _tableRows = rows;
-        _loading = false;
+        _bytes = bytes;
       });
     } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = '$e';
-        _loading = false;
-      });
+      if (mounted) setState(() => _error = '$e');
     }
   }
 
-  Future<void> _copyPath() async {
-    final path = _path;
-    if (path == null) return;
-    await Clipboard.setData(ClipboardData(text: path));
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Database path copied to clipboard')),
-    );
+  Future<List<Map<String, dynamic>>> _exportItems(String id) async {
+    final db = ref.read(appDatabaseProvider);
+    return switch (id) {
+      'hosts' => [for (final host in await db.allHosts()) host.toJson()],
+      'groups' => [for (final group in await db.allGroups()) group.toJson()],
+      'keys' => [for (final key in await db.allIdentities()) key.toJson()],
+      'snippets' => [for (final s in await db.allSnippets()) s.toJson()],
+      'knownHosts' => [for (final k in await db.allKnownHosts()) k.toJson()],
+      _ => throw ArgumentError(id),
+    };
   }
 
   Future<void> _export() async {
-    final types = await _pickExportTypes();
-    if (types == null || types.isEmpty || !mounted) return;
+    final parts = await showDialog<Set<String>>(
+      context: context,
+      builder: (_) => const _ExportDialog(),
+    );
+    if (parts == null || parts.isEmpty || !mounted) return;
     final now = DateTime.now();
-    String two(int v) => v.toString().padLeft(2, '0');
-    final stamp =
-        '${now.year}${two(now.month)}${two(now.day)}'
-        '_${two(now.hour)}${two(now.minute)}${two(now.second)}';
     try {
-      final db = ref.read(appDatabaseProvider);
       final data = <String, dynamic>{
         'app': 'connexia',
         'formatVersion': 1,
         'exportedAt': now.toIso8601String(),
       };
       final counts = <String>[];
-      if (types.contains('hosts')) {
-        final items = (await db.allHosts()).map((h) => h.toJson()).toList();
-        data['hosts'] = items;
-        counts.add('${items.length} host${items.length == 1 ? '' : 's'}');
-      }
-      if (types.contains('groups')) {
-        final items = (await db.allGroups()).map((g) => g.toJson()).toList();
-        data['groups'] = items;
-        counts.add('${items.length} group${items.length == 1 ? '' : 's'}');
-      }
-      if (types.contains('keys')) {
-        final items = (await db.allIdentities())
-            .map((i) => i.toJson())
-            .toList();
-        data['keys'] = items;
-        counts.add('${items.length} key${items.length == 1 ? '' : 's'}');
-      }
-      if (types.contains('snippets')) {
-        final items = (await db.allSnippets()).map((s) => s.toJson()).toList();
-        data['snippets'] = items;
-        counts.add('${items.length} snippet${items.length == 1 ? '' : 's'}');
-      }
-      if (types.contains('knownHosts')) {
-        final items = (await db.allKnownHosts())
-            .map((k) => k.toJson())
-            .toList();
-        data['knownHosts'] = items;
-        counts.add('${items.length} known host${items.length == 1 ? '' : 's'}');
+      for (final (id, _, one) in _exports) {
+        if (!parts.contains(id)) continue;
+        final items = await _exportItems(id);
+        data[id] = items;
+        counts.add(plural(items.length, one));
       }
       final json = const JsonEncoder.withIndent('  ').convert(data);
+      final stamp = formatSecond(now).replaceAll(RegExp('[-:]'), '');
+      final fileName = 'connexia_export_${stamp.replaceAll(' ', '_')}.json';
+      // On a phone the picker writes the file itself.
       final isMobile = Platform.isAndroid || Platform.isIOS;
-      final fileName = 'connexia_export_$stamp.json';
-      final picked = await FilePicker.saveFile(
-        dialogTitle: 'Export data',
+      final path = await FilePicker.saveFile(
+        dialogTitle: 'Export',
         fileName: fileName,
         type: FileType.custom,
         allowedExtensions: const ['json'],
-
         bytes: isMobile ? utf8.encode(json) : null,
       );
-      if (picked == null || !mounted) return;
-      if (!isMobile) {
-        final file = File(picked);
-        await file.writeAsString(json);
-      }
+      if (path == null) return;
+      if (!isMobile) await File(path).writeAsString(json);
       if (!mounted) return;
-
-      final where = isMobile ? fileName : picked;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Exported ${counts.join(', ')} to $where',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
-          duration: const Duration(seconds: 6),
-        ),
+      showMessage(
+        context,
+        'Exported ${counts.join(', ')} to ${isMobile ? fileName : path}',
+        seconds: 6,
       );
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Export failed: $e')));
+      if (mounted) showMessage(context, 'Could not export: $e', seconds: 6);
     }
   }
 
-  Future<Set<String>?> _pickExportTypes() async {
-    final selected = <String>{for (final option in _exportOptions) option.$1};
-    return showDialog<Set<String>>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Export data'),
-          content: SizedBox(
-            width: 420,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  'Choose what to include in the export file.',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                for (final option in _exportOptions)
-                  CheckboxListTile(
-                    value: selected.contains(option.$1),
-                    onChanged: (value) => setDialogState(() {
-                      if (value == true) {
-                        selected.add(option.$1);
-                      } else {
-                        selected.remove(option.$1);
-                      }
-                    }),
-                    dense: true,
-                    controlAffinity: ListTileControlAffinity.leading,
-                    title: Text(
-                      option.$2,
-                      style: const TextStyle(fontSize: 13),
-                    ),
-                    secondary: Icon(
-                      option.$3,
-                      size: 18,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                const SizedBox(height: 4),
-                Text(
-                  'Passwords and private keys are exported in their '
-                  'encrypted form, never in plain text.',
-                  style: TextStyle(fontSize: 11.5, color: AppColors.textFaint),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: selected.isEmpty
-                  ? null
-                  : () => Navigator.of(dialogContext).pop(selected),
-              child: const Text('Export'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  String _formatBytes(int bytes) {
+  static String _size(int bytes) {
     if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) {
-      return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    }
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(24),
+    final path = _path;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
+        if (_error != null) ...[
+          Notice(_error!, kind: PillKind.bad),
+          const SizedBox(height: 12),
+        ],
+        GridView(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          padding: EdgeInsets.zero,
+          gridDelegate: const CardGridDelegate(minWidth: 130, height: 76),
           children: [
-            const Expanded(child: _PanelTitle('DATABASE FILE')),
-            if (_path != null)
-              InkWell(
-                onTap: _load,
-                borderRadius: BorderRadius.circular(6),
-                child: Container(
-                  width: 28,
-                  height: 28,
-                  decoration: BoxDecoration(
-                    color: AppColors.surfaceAlt,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: AppColors.border),
-                  ),
-                  child: Icon(
-                    Icons.refresh,
-                    size: 15,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-              ),
+            for (final (table, label) in _totals)
+              _Total(label: label, count: _rows[table]),
           ],
         ),
-        const SizedBox(height: 8),
-        _fileCard(),
-        const SizedBox(height: 20),
-        const _PanelTitle('DATA'),
-        _tilesCard(),
-        const SizedBox(height: 20),
-        _exportCard(),
+        const SizedBox(height: 12),
+        SettingsBox(
+          children: [
+            SettingsRow(
+              title: 'Database on this device',
+              note: path == null ? null : '${_size(_bytes)}, $path',
+              trailing: [
+                ToolButton(
+                  icon: Icons.content_copy_outlined,
+                  tooltip: 'Copy path',
+                  onTap: path == null
+                      ? null
+                      : () => copyText(context, path, 'Path copied'),
+                ),
+                ToolButton(
+                  icon: Icons.refresh,
+                  iconSize: 18,
+                  tooltip: 'Load it again',
+                  onTap: _load,
+                ),
+              ],
+            ),
+            SettingsRow(
+              title: 'Export',
+              note: 'Save your hosts, keys and snippets as a file',
+              trailing: [
+                OutlinedButton(
+                  style: smallButtonStyle(),
+                  onPressed: _export,
+                  child: const Text('Export'),
+                ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        const NoteText('Passwords and private keys are stored encrypted.'),
       ],
-    );
-  }
-
-  Widget _fileCard() {
-    if (_loading) {
-      return const _PanelCard(
-        child: SizedBox(
-          height: 64,
-          child: Center(
-            child: SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-          ),
-        ),
-      );
-    }
-    if (_error != null) {
-      return _PanelCard(
-        child: Text(
-          _error!,
-          style: const TextStyle(fontSize: 12.5, color: AppColors.danger),
-        ),
-      );
-    }
-    final path = _path ?? '';
-    final wal = _walSize ?? 0;
-    return _PanelCard(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _iconBox(Icons.storage_outlined),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Location',
-                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 4),
-                SelectableText(
-                  path,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontFamily: 'JetBrainsMono',
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Database file: ${_formatBytes(_mainSize ?? 0)}',
-                  style: TextStyle(fontSize: 12, color: AppColors.textFaint),
-                ),
-                if (wal > 0)
-                  Text(
-                    'Write-ahead log: ${_formatBytes(wal)}',
-                    style: TextStyle(fontSize: 12, color: AppColors.textFaint),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          IconButton(
-            tooltip: 'Copy path',
-            icon: const Icon(Icons.copy_outlined, size: 17),
-            onPressed: _copyPath,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _tilesCard() {
-    if (_loading) {
-      return const _PanelCard(
-        child: SizedBox(
-          height: 60,
-          child: Center(
-            child: SizedBox(
-              width: 16,
-              height: 16,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-          ),
-        ),
-      );
-    }
-    if (_error != null) {
-      return _PanelCard(
-        child: Text(
-          _error!,
-          style: const TextStyle(fontSize: 12.5, color: AppColors.danger),
-        ),
-      );
-    }
-    final rows = _tableRows ?? const <String, int>{};
-    final tiles = <Widget>[
-      for (final tile in _dataTiles)
-        _StatTile(icon: tile.$3, label: tile.$2, count: rows[tile.$1] ?? 0),
-    ];
-    return Column(
-      children: [
-        for (var i = 0; i < tiles.length; i += 3) ...[
-          if (i > 0) const SizedBox(height: 8),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (var c = 0; c < 3; c++) ...[
-                if (c > 0) const SizedBox(width: 8),
-                if (i + c < tiles.length)
-                  Expanded(child: tiles[i + c])
-                else
-                  const Expanded(child: SizedBox.shrink()),
-              ],
-            ],
-          ),
-        ],
-      ],
-    );
-  }
-
-  Widget _exportCard() {
-    return _PanelCard(
-      child: Row(
-        children: [
-          _iconBox(Icons.file_download_outlined),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Export data',
-                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  'Save hosts, keys, snippets and more as a readable JSON '
-                  'file. You can choose which parts to include.',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          FilledButton.icon(
-            onPressed: _export,
-            icon: const Icon(Icons.save_alt, size: 16),
-            label: const Text('Export'),
-            style: FilledButton.styleFrom(minimumSize: const Size(0, 38)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _iconBox(IconData icon) {
-    return Container(
-      width: 36,
-      height: 36,
-      decoration: BoxDecoration(
-        color: AppColors.accentMuted,
-        borderRadius: BorderRadius.circular(9),
-      ),
-      child: Icon(icon, size: 18, color: AppColors.accent),
     );
   }
 }
 
-class _StatTile extends StatelessWidget {
-  final IconData icon;
+class _Total extends StatelessWidget {
+  const _Total({required this.label, required this.count});
+
   final String label;
-  final int count;
-
-  const _StatTile({
-    required this.icon,
-    required this.label,
-    required this.count,
-  });
+  final int? count;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceAlt,
-        borderRadius: BorderRadius.circular(9),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 27,
-            height: 27,
-            decoration: BoxDecoration(
-              color: AppColors.accentMuted,
-              borderRadius: BorderRadius.circular(7),
-            ),
-            child: Icon(icon, size: 14, color: AppColors.accent),
-          ),
-          const SizedBox(width: 9),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '$count',
-                  style: const TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w700,
-                    height: 1.2,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    height: 1.1,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _PanelTitle extends StatelessWidget {
-  final String text;
-
-  const _PanelTitle(this.text);
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 1.1,
-          color: AppColors.textFaint,
-        ),
-      ),
-    );
-  }
-}
-
-class _PanelCard extends StatelessWidget {
-  final Widget child;
-
-  const _PanelCard({required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 16),
       decoration: BoxDecoration(
         color: AppColors.card,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: AppColors.border),
       ),
-      child: child,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+          ),
+          Text(
+            count?.toString() ?? '',
+            style: TextStyle(
+              fontSize: 22,
+              height: 1.3,
+              fontWeight: FontWeight.w600,
+              letterSpacing: -0.66,
+              color: AppColors.textPrimary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ExportDialog extends StatefulWidget {
+  const _ExportDialog();
+
+  @override
+  State<_ExportDialog> createState() => _ExportDialogState();
+}
+
+class _ExportDialogState extends State<_ExportDialog> {
+  final _picked = {for (final (id, _, _) in _exports) id};
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Export'),
+      content: SizedBox(
+        width: 360,
+        child: OnCard(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const NoteText('Choose what goes in the file.'),
+              const SizedBox(height: 8),
+              for (final (id, label, _) in _exports)
+                CheckRow(
+                  label: label,
+                  value: _picked.contains(id),
+                  onChanged: (on) =>
+                      setState(() => on ? _picked.add(id) : _picked.remove(id)),
+                ),
+              const SizedBox(height: 6),
+              const NoteText(
+                'Passwords and private keys stay encrypted in the file.',
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        OutlinedButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _picked.isEmpty
+              ? null
+              : () => Navigator.of(context).pop(_picked),
+          child: const Text('Export'),
+        ),
+      ],
     );
   }
 }

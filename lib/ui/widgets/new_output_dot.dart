@@ -30,14 +30,14 @@ class _NewOutputDotState extends State<NewOutputDot>
         end: 1,
       ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut)),
       child: Container(
-        width: 6,
-        height: 6,
+        width: 7,
+        height: 7,
         decoration: BoxDecoration(
-          color: AppColors.accent,
+          color: AppColors.infoDot,
           shape: BoxShape.circle,
           boxShadow: [
             BoxShadow(
-              color: AppColors.accent.withValues(alpha: 0.55),
+              color: AppColors.infoDot.withValues(alpha: 0.55),
               blurRadius: 5,
             ),
           ],

@@ -596,6 +596,7 @@ class AppDatabase extends _$AppDatabase {
     int limit = 50,
     int offset = 0,
     String? search,
+    bool? active,
   }) {
     final query = select(sessionLogs)
       ..orderBy([(t) => OrderingTerm.desc(t.connectedAt)])
@@ -604,10 +605,16 @@ class AppDatabase extends _$AppDatabase {
     if (term != null && term.isNotEmpty) {
       query.where((t) => t.username.contains(term) | t.address.contains(term));
     }
+    if (active != null) {
+      query.where(
+        (t) =>
+            active ? t.disconnectedAt.isNull() : t.disconnectedAt.isNotNull(),
+      );
+    }
     return query.get();
   }
 
-  Future<int> countSessionLogs({String? search}) async {
+  Future<int> countSessionLogs({String? search, bool? active}) async {
     final count = sessionLogs.id.count();
     final query = selectOnly(sessionLogs)..addColumns([count]);
     final term = search?.trim();
@@ -616,6 +623,10 @@ class AppDatabase extends _$AppDatabase {
         sessionLogs.username.contains(term) |
             sessionLogs.address.contains(term),
       );
+    }
+    if (active != null) {
+      final ended = sessionLogs.disconnectedAt;
+      query.where(active ? ended.isNull() : ended.isNotNull());
     }
     final row = await query.getSingle();
     return row.read(count) ?? 0;

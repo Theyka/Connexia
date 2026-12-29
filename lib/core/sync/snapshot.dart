@@ -28,6 +28,8 @@ const excludedSettingKeys = {
 /// has the baseline but not the rows, every row would look deleted.
 bool isDeviceLocalSetting(String key) =>
     excludedSettingKeys.contains(key) ||
+    // How the app looks: theme, sidebar and so on.
+    key.startsWith('ui.') ||
     key.startsWith('syncBaseSnapshot.') ||
     key.startsWith('syncBaseRevision.') ||
     key.startsWith('syncBaseFormat.');
@@ -425,8 +427,22 @@ SyncMergeResult mergeSnapshots({
   final deletions = <String, Set<String>>{};
   return SyncMergeResult(
     SyncSnapshotData(
-      hosts: _mergeRows(base.hosts, local.hosts, remote.hosts, _rowId, deletions, 'hosts'),
-      groups: _mergeRows(base.groups, local.groups, remote.groups, _rowId, deletions, 'groups'),
+      hosts: _mergeRows(
+        base.hosts,
+        local.hosts,
+        remote.hosts,
+        _rowId,
+        deletions,
+        'hosts',
+      ),
+      groups: _mergeRows(
+        base.groups,
+        local.groups,
+        remote.groups,
+        _rowId,
+        deletions,
+        'groups',
+      ),
       identities: _mergeRows(
         base.identities,
         local.identities,
@@ -459,7 +475,14 @@ SyncMergeResult mergeSnapshots({
         deletions,
         'sessionLogs',
       ),
-      themes: _mergeRows(base.themes, local.themes, remote.themes, _rowId, deletions, 'themes'),
+      themes: _mergeRows(
+        base.themes,
+        local.themes,
+        remote.themes,
+        _rowId,
+        deletions,
+        'themes',
+      ),
       tunnels: _mergeRows(
         base.tunnels,
         local.tunnels,
@@ -651,8 +674,16 @@ Future<void> applyMergedSnapshot(
       _insertUnscoped(batch, db, merged, metricIds: metricIds);
     });
 
-    await deleteIds(db.hosts, (t) => t.id.isIn(deletions['hosts']!.toList()), deletions['hosts']);
-    await deleteIds(db.groups, (t) => t.id.isIn(deletions['groups']!.toList()), deletions['groups']);
+    await deleteIds(
+      db.hosts,
+      (t) => t.id.isIn(deletions['hosts']!.toList()),
+      deletions['hosts'],
+    );
+    await deleteIds(
+      db.groups,
+      (t) => t.id.isIn(deletions['groups']!.toList()),
+      deletions['groups'],
+    );
     await deleteIds(
       db.identities,
       (t) => t.id.isIn(deletions['identities']!.toList()),
@@ -727,27 +758,37 @@ Future<void> applyMergedWorkspaceSnapshot(
 
     await deleteIds(
       db.hosts,
-      (t) => t.workspaceId.equals(workspaceId) & t.id.isIn(deletions['hosts']!.toList()),
+      (t) =>
+          t.workspaceId.equals(workspaceId) &
+          t.id.isIn(deletions['hosts']!.toList()),
       deletions['hosts'],
     );
     await deleteIds(
       db.groups,
-      (t) => t.workspaceId.equals(workspaceId) & t.id.isIn(deletions['groups']!.toList()),
+      (t) =>
+          t.workspaceId.equals(workspaceId) &
+          t.id.isIn(deletions['groups']!.toList()),
       deletions['groups'],
     );
     await deleteIds(
       db.identities,
-      (t) => t.workspaceId.equals(workspaceId) & t.id.isIn(deletions['identities']!.toList()),
+      (t) =>
+          t.workspaceId.equals(workspaceId) &
+          t.id.isIn(deletions['identities']!.toList()),
       deletions['identities'],
     );
     await deleteIds(
       db.snippets,
-      (t) => t.workspaceId.equals(workspaceId) & t.id.isIn(deletions['snippets']!.toList()),
+      (t) =>
+          t.workspaceId.equals(workspaceId) &
+          t.id.isIn(deletions['snippets']!.toList()),
       deletions['snippets'],
     );
     await deleteIds(
       db.tunnels,
-      (t) => t.workspaceId.equals(workspaceId) & t.id.isIn(deletions['tunnels']!.toList()),
+      (t) =>
+          t.workspaceId.equals(workspaceId) &
+          t.id.isIn(deletions['tunnels']!.toList()),
       deletions['tunnels'],
     );
   });

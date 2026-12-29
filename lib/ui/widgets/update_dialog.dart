@@ -8,13 +8,15 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/update/app_version.dart';
 import '../../core/update/update_controller.dart';
 import '../theme/app_colors.dart';
+import 'kit.dart';
 import 'markdown_text.dart';
+import 'settings_box.dart';
 
 /// Where mobile users go to download the new build.
 const String _websiteUrl = 'https://connexia.run/#downloads';
 
 /// Shows the "update available" dialog. Used both by the automatic startup
-/// check and by the button in Settings → About.
+/// check and by the button in Settings > About.
 Future<void> showUpdateDialog(BuildContext context, {bool startup = false}) {
   return showDialog<void>(
     context: context,
@@ -38,13 +40,7 @@ class _UpdateDialogState extends ConsumerState<_UpdateDialog> {
     final state = ref.watch(updateControllerProvider);
 
     return AlertDialog(
-      title: Row(
-        children: [
-          Icon(Icons.system_update_alt, size: 20, color: AppColors.accent),
-          const SizedBox(width: 10),
-          const Text('Update available'),
-        ],
-      ),
+      title: const Text('Update available'),
       content: SizedBox(width: 420, child: _buildContent(state)),
       actions: _buildActions(state),
     );
@@ -109,7 +105,7 @@ class _UpdateDialogState extends ConsumerState<_UpdateDialog> {
           const SizedBox(height: 14),
           Text(
             state.error ?? 'Something went wrong.',
-            style: const TextStyle(fontSize: 12.5, color: AppColors.danger),
+            style: TextStyle(fontSize: 12.5, color: AppColors.danger),
           ),
         ],
       ],
@@ -122,14 +118,14 @@ class _UpdateDialogState extends ConsumerState<_UpdateDialog> {
     switch (state.phase) {
       case UpdatePhase.downloading:
         return [
-          TextButton(
+          OutlinedButton(
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('Hide'),
           ),
         ];
       case UpdatePhase.ready:
         return [
-          TextButton(
+          OutlinedButton(
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('Later'),
           ),
@@ -140,20 +136,20 @@ class _UpdateDialogState extends ConsumerState<_UpdateDialog> {
         ];
       case UpdatePhase.error:
         return [
-          TextButton(
+          OutlinedButton(
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('Close'),
           ),
           FilledButton(
             onPressed: () => notifier.check(),
-            child: const Text('Retry'),
+            child: const Text('Try again'),
           ),
         ];
       case UpdatePhase.idle:
       case UpdatePhase.checking:
       case UpdatePhase.upToDate:
         return [
-          TextButton(
+          OutlinedButton(
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('Close'),
           ),
@@ -161,7 +157,7 @@ class _UpdateDialogState extends ConsumerState<_UpdateDialog> {
       case UpdatePhase.available:
         return [
           if (widget.startup)
-            TextButton(
+            OutlinedButton(
               onPressed: () async {
                 await notifier.skipVersion();
                 if (!mounted) return;
@@ -169,7 +165,7 @@ class _UpdateDialogState extends ConsumerState<_UpdateDialog> {
               },
               child: const Text('Skip this version'),
             ),
-          TextButton(
+          OutlinedButton(
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('Later'),
           ),
@@ -183,7 +179,7 @@ class _UpdateDialogState extends ConsumerState<_UpdateDialog> {
               }
             },
             child: Text(
-              UpdateController.isMobile ? 'Update' : 'Download & install',
+              UpdateController.isMobile ? 'Update' : 'Download and install',
             ),
           ),
         ];
@@ -209,8 +205,8 @@ class _NotesBox extends StatelessWidget {
       constraints: const BoxConstraints(maxHeight: 200),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(8),
+        color: AppColors.code,
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.border),
       ),
       child: SingleChildScrollView(
@@ -242,13 +238,13 @@ class _DownloadProgress extends StatelessWidget {
           child: LinearProgressIndicator(
             value: progress,
             minHeight: 6,
-            backgroundColor: AppColors.surface,
-            color: AppColors.accent,
+            backgroundColor: AppColors.track,
+            color: AppColors.chart,
           ),
         ),
         const SizedBox(height: 6),
         Text(
-          'Downloading… ${(progress * 100).round()}%',
+          'Downloading, ${(progress * 100).round()}%',
           style: TextStyle(fontSize: 12, color: AppColors.textFaint),
         ),
       ],
@@ -294,163 +290,68 @@ String _cleanNotes(String notes) {
   return text;
 }
 
-/// Settings → About card that shows the current update status.
-class UpdateCard extends ConsumerWidget {
-  const UpdateCard({super.key});
+/// Settings > About: whether there is a newer version.
+class UpdateRow extends ConsumerWidget {
+  const UpdateRow({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(updateControllerProvider);
     final notifier = ref.read(updateControllerProvider.notifier);
-
-    return Container(
-      margin: const EdgeInsets.only(top: 16),
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: AppColors.card,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
+    final version = state.release?.version;
+    final percent = ((state.progress ?? 0) * 100).round();
+    final (note, action, onPressed) = switch (state.phase) {
+      UpdatePhase.idle => (
+        'See if there is a newer version',
+        'Check',
+        notifier.check,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.system_update_alt, size: 18, color: AppColors.accent),
-              const SizedBox(width: 8),
-              const Text(
-                'Updates',
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _status(state),
-          const SizedBox(height: 14),
-          _action(context, ref, state, notifier),
-        ],
+      UpdatePhase.checking => ('Checking', 'Check', null),
+      UpdatePhase.upToDate => (
+        'You have the newest version',
+        'Check',
+        notifier.check,
       ),
-    );
-  }
-
-  Widget _status(UpdateState state) {
-    switch (state.phase) {
-      case UpdatePhase.idle:
-        return _line(
-          'Check for the latest version of Connexia.',
-          color: AppColors.textSecondary,
-        );
-      case UpdatePhase.checking:
-        return Row(
-          children: [
-            const SizedBox(
-              width: 14,
-              height: 14,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-            const SizedBox(width: 10),
-            _line('Checking for updates…', color: AppColors.textSecondary),
-          ],
-        );
-      case UpdatePhase.upToDate:
-        return Row(
-          children: [
-            Icon(
-              Icons.check_circle_outline,
-              size: 16,
-              color: AppColors.success,
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _line(
-                'You are up to date (v${state.release?.version ?? AppVersion.name}).',
-                color: AppColors.textSecondary,
+      UpdatePhase.available => (
+        'Connexia $version is available',
+        'Update',
+        () => showUpdateDialog(context),
+      ),
+      UpdatePhase.downloading => (
+        'Downloading, $percent%',
+        'Details',
+        () => showUpdateDialog(context),
+      ),
+      UpdatePhase.ready => (
+        'Connexia $version is ready to install',
+        'Install',
+        () => _installDesktop(context, ref),
+      ),
+      UpdatePhase.error => (
+        state.error ?? 'Could not check for updates',
+        'Try again',
+        notifier.check,
+      ),
+    };
+    final main =
+        state.phase == UpdatePhase.available ||
+        state.phase == UpdatePhase.ready;
+    return SettingsRow(
+      title: 'Updates',
+      note: note,
+      trailing: [
+        main
+            ? FilledButton(
+                style: smallButtonStyle(),
+                onPressed: onPressed,
+                child: Text(action),
+              )
+            : OutlinedButton(
+                style: smallButtonStyle(),
+                onPressed: onPressed,
+                child: Text(action),
               ),
-            ),
-          ],
-        );
-      case UpdatePhase.available:
-        return _line(
-          'Connexia ${state.release?.version} is available.',
-          color: AppColors.textPrimary,
-        );
-      case UpdatePhase.downloading:
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: state.progress ?? 0,
-                minHeight: 6,
-                backgroundColor: AppColors.surface,
-                color: AppColors.accent,
-              ),
-            ),
-            const SizedBox(height: 6),
-            _line(
-              'Downloading… ${((state.progress ?? 0) * 100).round()}%',
-              color: AppColors.textFaint,
-            ),
-          ],
-        );
-      case UpdatePhase.ready:
-        return _line(
-          'Downloaded. Ready to install.',
-          color: AppColors.textPrimary,
-        );
-      case UpdatePhase.error:
-        return _line(
-          state.error ?? 'Update check failed.',
-          color: AppColors.danger,
-        );
-    }
-  }
-
-  Widget _action(
-    BuildContext context,
-    WidgetRef ref,
-    UpdateState state,
-    UpdateController notifier,
-  ) {
-    switch (state.phase) {
-      case UpdatePhase.checking:
-      case UpdatePhase.downloading:
-        return FilledButton(onPressed: null, child: const Text('Please wait…'));
-      case UpdatePhase.available:
-        return FilledButton(
-          onPressed: () => showUpdateDialog(context),
-          child: Text(
-            UpdateController.isMobile ? 'Update' : 'Download & install',
-          ),
-        );
-      case UpdatePhase.ready:
-        return FilledButton(
-          onPressed: () => _installDesktop(context, ref),
-          child: const Text('Install now'),
-        );
-      case UpdatePhase.error:
-        return Row(
-          children: [
-            FilledButton(
-              onPressed: () => notifier.check(),
-              child: const Text('Try again'),
-            ),
-          ],
-        );
-      case UpdatePhase.idle:
-      case UpdatePhase.upToDate:
-        return FilledButton(
-          onPressed: () => notifier.check(),
-          child: const Text('Check for updates'),
-        );
-    }
-  }
-
-  static Widget _line(String text, {required Color color}) {
-    return Text(
-      text,
-      style: TextStyle(fontSize: 12.5, height: 1.4, color: color),
+      ],
     );
   }
 }

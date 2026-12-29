@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import 'kit.dart';
+import 'side_panel.dart';
+
 /// Asks for a single line of text. Returns `null` when dismissed.
 Future<String?> showTextPrompt(
   BuildContext context, {
@@ -7,6 +10,7 @@ Future<String?> showTextPrompt(
   required String label,
   String initial = '',
   String? hint,
+  String? helper,
   String confirmLabel = 'OK',
   Widget? icon,
   bool obscure = false,
@@ -20,6 +24,7 @@ Future<String?> showTextPrompt(
       label: label,
       initial: initial,
       hint: hint,
+      helper: helper,
       confirmLabel: confirmLabel,
       icon: icon,
       obscure: obscure,
@@ -38,6 +43,7 @@ class _TextPromptDialog extends StatefulWidget {
     required this.label,
     required this.initial,
     required this.hint,
+    required this.helper,
     required this.confirmLabel,
     required this.icon,
     required this.obscure,
@@ -49,6 +55,7 @@ class _TextPromptDialog extends StatefulWidget {
   final String label;
   final String initial;
   final String? hint;
+  final String? helper;
   final String confirmLabel;
   final Widget? icon;
   final bool obscure;
@@ -75,27 +82,31 @@ class _TextPromptDialogState extends State<_TextPromptDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      icon: widget.icon,
-      title: Text(widget.title),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        obscureText: widget.obscure,
-        keyboardType: widget.keyboardType,
-        decoration: InputDecoration(
-          labelText: widget.label,
-          hintText: widget.hint,
+    return OnCard(
+      child: AlertDialog(
+        icon: widget.icon,
+        title: Text(widget.title),
+        content: SizedBox(
+          width: 360,
+          child: AppTextField(
+            label: widget.label,
+            hint: widget.hint,
+            helper: widget.helper,
+            controller: _controller,
+            autofocus: true,
+            secret: widget.obscure,
+            keyboardType: widget.keyboardType,
+            onSubmitted: (_) => _submit(),
+          ),
         ),
-        onSubmitted: (_) => _submit(),
+        actions: [
+          OutlinedButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(onPressed: _submit, child: Text(widget.confirmLabel)),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(onPressed: _submit, child: Text(widget.confirmLabel)),
-      ],
     );
   }
 }

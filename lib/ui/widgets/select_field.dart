@@ -1,9 +1,9 @@
-import 'dart:math' as math;
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
+import '../utils/popover.dart';
+import 'side_panel.dart';
 
 class SelectOption<T> {
   const SelectOption(this.value, this.label, {this.subtitle, this.icon});
@@ -42,6 +42,7 @@ class SelectField<T extends Object?> extends StatefulWidget {
 class _SelectFieldState<T extends Object?> extends State<SelectField<T>> {
   bool _hovered = false;
   bool _open = false;
+  final _boxKey = GlobalKey();
 
   bool get _isTouch =>
       defaultTargetPlatform == TargetPlatform.android ||
@@ -55,22 +56,16 @@ class _SelectFieldState<T extends Object?> extends State<SelectField<T>> {
   }
 
   Future<void> _pick() async {
-    final box = context.findRenderObject() as RenderBox?;
-    if (box == null) return;
-    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
     setState(() => _open = true);
     final searchable = widget.searchable ?? widget.options.length >= 8;
     final SelectOption<T>? picked;
     if (_isTouch) {
       picked = await _showSheet(searchable);
     } else {
-      final anchor = Rect.fromPoints(
-        box.localToGlobal(Offset.zero),
-        box.localToGlobal(box.size.bottomRight(Offset.zero)),
-      ).shift(-overlay.localToGlobal(Offset.zero));
-      picked = await Navigator.of(context).push(
-        _SelectPopupRoute<T>(
-          anchor: anchor,
+      picked = await showPopover(
+        context: context,
+        anchor: _boxKey.currentContext!,
+        builder: (_) => _SelectPanel<T>(
           options: widget.options,
           selected: widget.value,
           searchable: searchable,
@@ -94,11 +89,11 @@ class _SelectFieldState<T extends Object?> extends State<SelectField<T>> {
           ),
           child: Container(
             decoration: BoxDecoration(
-              color: AppColors.surface,
+              color: AppColors.card,
               borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(16),
+                top: Radius.circular(20),
               ),
-              border: Border.all(color: AppColors.borderStrong),
+              border: Border.all(color: AppColors.border),
             ),
             child: SafeArea(
               child: Column(
@@ -132,85 +127,66 @@ class _SelectFieldState<T extends Object?> extends State<SelectField<T>> {
   @override
   Widget build(BuildContext context) {
     final selected = _selected;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        MouseRegion(
-          onEnter: (_) => setState(() => _hovered = true),
-          onExit: (_) => setState(() => _hovered = false),
-          child: InkWell(
-            onTap: _pick,
-            borderRadius: BorderRadius.circular(8),
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: AppColors.surfaceAlt,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: _open
-                      ? AppColors.accent
-                      : _hovered
-                      ? AppColors.borderStrong
-                      : AppColors.border,
+    final fill =
+        Theme.of(context).inputDecorationTheme.fillColor ?? AppColors.field;
+    final field = MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: InkWell(
+        onTap: _pick,
+        borderRadius: BorderRadius.circular(11),
+        hoverColor: Colors.transparent,
+        child: Container(
+          key: _boxKey,
+          width: double.infinity,
+          height: _isTouch ? 42 : 38,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: fill,
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(
+              color: _open
+                  ? AppColors.hi
+                  : _hovered
+                  ? AppColors.textSecondary
+                  : AppColors.edge,
+              width: _open ? 1.6 : 1,
+            ),
+          ),
+          child: Row(
+            children: [
+              if (widget.icon != null) ...[
+                Icon(widget.icon, size: 16, color: AppColors.textSecondary),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: Text(
+                  selected?.label ?? 'Choose',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    color: selected != null
+                        ? AppColors.textPrimary
+                        : AppColors.textFaint,
+                  ),
                 ),
               ),
-              child: Row(
-                children: [
-                  if (widget.icon != null) ...[
-                    Icon(widget.icon, size: 16, color: AppColors.textFaint),
-                    const SizedBox(width: 10),
-                  ],
-                  Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          widget.label.toUpperCase(),
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: 0.8,
-                            color: AppColors.textFaint,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          selected?.label ?? 'Select...',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                            color: selected != null
-                                ? AppColors.textPrimary
-                                : AppColors.textFaint,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Icon(
-                    _open ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
-                    size: 18,
-                    color: AppColors.textSecondary,
-                  ),
-                ],
+              const SizedBox(width: 8),
+              Icon(
+                Icons.keyboard_arrow_down,
+                size: 18,
+                color: AppColors.textSecondary,
               ),
-            ),
+            ],
           ),
         ),
-        if (widget.helperText != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 6, left: 12),
-            child: Text(
-              widget.helperText!,
-              style: TextStyle(fontSize: 11.5, color: AppColors.textFaint),
-            ),
-          ),
-      ],
+      ),
+    );
+    return LabeledField(
+      label: widget.label,
+      helper: widget.helperText,
+      child: field,
     );
   }
 }
@@ -254,30 +230,36 @@ class _SelectPanelState<T extends Object?> extends State<_SelectPanel<T>> {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (widget.searchable)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-            child: TextField(
-              controller: _searchController,
-              autofocus: true,
-              onChanged: (v) => setState(() => _query = v),
-              style: const TextStyle(fontSize: 13),
-              decoration: InputDecoration(
-                hintText: 'Search...',
-                isDense: true,
-                filled: true,
-                fillColor: AppColors.surfaceAlt,
-                prefixIcon: const Icon(Icons.search, size: 16),
-                contentPadding: const EdgeInsets.symmetric(vertical: 9),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: BorderSide(color: AppColors.border),
+          Container(
+            height: 42,
+            padding: const EdgeInsets.symmetric(horizontal: 15),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: AppColors.border)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.search, size: 16, color: AppColors.textSecondary),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _searchController,
+                    autofocus: true,
+                    onChanged: (v) => setState(() => _query = v),
+                    onSubmitted: (_) {
+                      if (filtered.isNotEmpty) {
+                        Navigator.of(context).pop(filtered.first);
+                      }
+                    },
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      color: AppColors.textPrimary,
+                    ),
+                    decoration: const InputDecoration.collapsed(
+                      hintText: 'Search',
+                    ).copyWith(filled: false),
+                  ),
                 ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: BorderSide(color: AppColors.accent),
-                ),
-                hintStyle: TextStyle(color: AppColors.textFaint),
-              ),
+              ],
             ),
           ),
         Flexible(
@@ -285,26 +267,33 @@ class _SelectPanelState<T extends Object?> extends State<_SelectPanel<T>> {
               ? Padding(
                   padding: const EdgeInsets.all(16),
                   child: Text(
-                    'No matches',
+                    'Nothing matches',
                     style: TextStyle(
-                      fontSize: 12.5,
+                      fontSize: 13,
                       color: AppColors.textSecondary,
                     ),
                   ),
                 )
               : ListView.builder(
                   shrinkWrap: true,
-                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  padding: const EdgeInsets.all(6),
                   itemCount: filtered.length,
                   itemBuilder: (context, index) {
                     final option = filtered[index];
                     final selected = option.value == widget.selected;
                     return InkWell(
                       onTap: () => Navigator.of(context).pop(option),
-                      child: Padding(
+                      borderRadius: BorderRadius.circular(10),
+                      hoverColor: AppColors.cardHover,
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 36),
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 9,
+                          horizontal: 11,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: selected ? AppColors.tint : null,
+                          borderRadius: BorderRadius.circular(10),
                         ),
                         child: Row(
                           children: [
@@ -328,13 +317,9 @@ class _SelectPanelState<T extends Object?> extends State<_SelectPanel<T>> {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: selected
-                                          ? FontWeight.w600
-                                          : FontWeight.w500,
-                                      color: selected
-                                          ? AppColors.accent
-                                          : AppColors.textPrimary,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w500,
+                                      color: AppColors.textPrimary,
                                     ),
                                   ),
                                   if (option.subtitle != null) ...[
@@ -344,8 +329,7 @@ class _SelectPanelState<T extends Object?> extends State<_SelectPanel<T>> {
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        fontSize: 11,
-                                        fontFamily: 'JetBrainsMono',
+                                        fontSize: 12.5,
                                         color: AppColors.textFaint,
                                       ),
                                     ),
@@ -370,120 +354,5 @@ class _SelectPanelState<T extends Object?> extends State<_SelectPanel<T>> {
         ),
       ],
     );
-  }
-}
-
-class _SelectPopupRoute<T extends Object?> extends PopupRoute<SelectOption<T>> {
-  _SelectPopupRoute({
-    required this.anchor,
-    required this.options,
-    required this.selected,
-    required this.searchable,
-  });
-
-  final Rect anchor;
-  final List<SelectOption<T>> options;
-  final T? selected;
-  final bool searchable;
-
-  @override
-  Duration get transitionDuration => const Duration(milliseconds: 150);
-
-  @override
-  bool get barrierDismissible => true;
-
-  @override
-  Color? get barrierColor => null;
-
-  @override
-  String? get barrierLabel => 'Dismiss';
-
-  @override
-  Widget buildPage(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-  ) {
-    return CustomSingleChildLayout(
-      delegate: _SelectPopupLayoutDelegate(anchor),
-      child: Material(
-        type: MaterialType.transparency,
-        child: Container(
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: AppColors.borderStrong),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x50000000),
-                blurRadius: 24,
-                offset: Offset(0, 8),
-              ),
-            ],
-          ),
-          child: _SelectPanel<T>(
-            options: options,
-            selected: selected,
-            searchable: searchable,
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget buildTransitions(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-    Widget child,
-  ) {
-    return FadeTransition(
-      opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
-      child: child,
-    );
-  }
-}
-
-class _SelectPopupLayoutDelegate extends SingleChildLayoutDelegate {
-  _SelectPopupLayoutDelegate(this.anchor);
-
-  final Rect anchor;
-
-  static const double _gap = 4;
-  static const double _margin = 8;
-
-  @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
-    final maxW = math.max(200.0, constraints.maxWidth - _margin * 2);
-    // Match the width of the field the menu is anchored to.
-    final width = anchor.width.clamp(200.0, maxW).toDouble();
-    final maxH = math.max(160.0, constraints.maxHeight - _margin * 2);
-    return BoxConstraints(minWidth: width, maxWidth: width, maxHeight: maxH);
-  }
-
-  @override
-  Offset getPositionForChild(Size size, Size childSize) {
-    // Drop down from the input, but flip above it when there is not enough
-    // room left below.
-    var top = anchor.bottom + _gap;
-    if (top + childSize.height > size.height - _margin) {
-      final above = anchor.top - childSize.height - _gap;
-      top = above >= _margin
-          ? above
-          : math.max(_margin, size.height - childSize.height - _margin);
-    }
-    final left = anchor.left
-        .clamp(
-          _margin,
-          math.max(_margin, size.width - childSize.width - _margin),
-        )
-        .toDouble();
-    return Offset(left, top);
-  }
-
-  @override
-  bool shouldRelayout(_SelectPopupLayoutDelegate oldDelegate) {
-    return oldDelegate.anchor != anchor;
   }
 }

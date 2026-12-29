@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:math';
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,7 +9,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'ui/screens/home_screen.dart';
 import 'ui/state/nav.dart';
 import 'ui/state/providers.dart';
+import 'ui/state/ui_prefs.dart';
+import 'ui/theme/app_colors.dart';
 import 'ui/theme/app_theme.dart';
+import 'ui/widgets/command_palette.dart';
 import 'ui/widgets/update_dialog.dart';
 import 'core/debug_log.dart';
 import 'core/shortcuts.dart';
@@ -26,6 +31,7 @@ class _ConnexiaAppState extends ConsumerState<ConnexiaApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    AppColors.applyPalette(_wantedPalette());
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(tunnelManagerProvider).startAllAuto();
@@ -46,11 +52,54 @@ class _ConnexiaAppState extends ConsumerState<ConnexiaApp>
   }
 
   @override
+  void didChangePlatformBrightness() => _applyTheme();
+
+  AppPalette _wantedPalette() {
+    final dark = switch (ref.read(uiPrefsProvider).themeMode) {
+      ThemeMode.dark => true,
+      ThemeMode.light => false,
+      ThemeMode.system =>
+        PlatformDispatcher.instance.platformBrightness == Brightness.dark,
+    };
+    return dark ? AppPalette.dark : AppPalette.light;
+  }
+
+  /// Widgets read their colours from [AppColors] while they build. A new theme
+  /// therefore builds every widget again, including the constant ones; their
+  /// state stays.
+  void _applyTheme() {
+    final palette = _wantedPalette();
+    if (!mounted || palette == AppColors.palette) return;
+    AppColors.applyPalette(palette);
+    void rebuild(Element element) {
+      element.markNeedsBuild();
+      element.visitChildren(rebuild);
+    }
+
+    rebuild(context as Element);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    ref.listen(uiPrefsProvider, (_, _) => _applyTheme());
     return MaterialApp(
       title: 'Connexia',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
+      themeAnimationDuration: Duration.zero,
+      builder: (context, child) {
+        // Short messages stay small on a wide window.
+        final theme = Theme.of(context);
+        final width = MediaQuery.sizeOf(context).width;
+        return Theme(
+          data: theme.copyWith(
+            snackBarTheme: theme.snackBarTheme.copyWith(
+              width: min(460, width - 24),
+            ),
+          ),
+          child: child!,
+        );
+      },
       home: const _GlobalKeyHandler(child: _UpdateStartup(child: HomeScreen())),
     );
   }
@@ -141,6 +190,14 @@ class _GlobalKeyHandlerState extends ConsumerState<_GlobalKeyHandler> {
           event.logicalKey == LogicalKeyboardKey.keyN,
     )) {
       _spawnNewWindow();
+      return KeyEventResult.handled;
+    }
+
+    if ((hk.isControlPressed || hk.isMetaPressed) &&
+        !hk.isShiftPressed &&
+        !hk.isAltPressed &&
+        event.logicalKey == LogicalKeyboardKey.keyK) {
+      showCommandPalette(ref);
       return KeyEventResult.handled;
     }
 

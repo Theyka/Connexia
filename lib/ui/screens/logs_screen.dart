@@ -2,10 +2,29 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/db/database.dart';
+import '../../core/host_protocol.dart';
+import '../../core/sync/team_providers.dart';
+import '../state/connection_helpers.dart';
 import '../state/providers.dart';
 import '../theme/app_colors.dart';
+import '../utils/formats.dart';
+import '../utils/host_icons.dart';
+import '../widgets/kit.dart';
+import '../widgets/tunnel_details_panel.dart';
 
-enum _LogTab { sessions, tunnels }
+enum _Show {
+  all('All sessions'),
+  active('Active'),
+  ended('Ended'),
+  tunnels('Tunnels'),
+  tunnelErrors('Tunnel errors');
+
+  const _Show(this.label);
+
+  final String label;
+
+  bool get isTunnels => this == tunnels || this == tunnelErrors;
+}
 
 class LogsScreen extends ConsumerStatefulWidget {
   const LogsScreen({super.key});
@@ -15,810 +34,389 @@ class LogsScreen extends ConsumerStatefulWidget {
 }
 
 class _LogsScreenState extends ConsumerState<LogsScreen> {
-  final _scrollController = ScrollController();
-  final _searchController = TextEditingController();
-  _LogTab _tab = _LogTab.sessions;
+  final _scroll = ScrollController();
+  final _search = TextEditingController();
+  _Show _show = _Show.all;
   String _query = '';
 
   @override
   void initState() {
     super.initState();
-    _scrollController.addListener(_onScroll);
+    _scroll.addListener(_onScroll);
   }
 
   @override
   void dispose() {
-    _scrollController.removeListener(_onScroll);
-    _scrollController.dispose();
-    _searchController.dispose();
+    _scroll.dispose();
+    _search.dispose();
     super.dispose();
   }
 
-  void _setTab(_LogTab tab) {
-    setState(() => _tab = tab);
-    if (tab == _LogTab.sessions) {
-      ref.read(sessionLogsProvider.notifier).setQuery(_query);
-    }
-  }
-
-  void _onSearchChanged(String value) {
-    setState(() => _query = value);
-    if (_tab == _LogTab.sessions) {
-      ref.read(sessionLogsProvider.notifier).setQuery(value);
-    }
-  }
-
-  void _clearSearch() {
-    _searchController.clear();
-    _onSearchChanged('');
-  }
-
-  Widget _buildSearchBar() {
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TextField(
-            controller: _searchController,
-            onChanged: _onSearchChanged,
-            decoration: InputDecoration(
-              hintText: _tab == _LogTab.sessions
-                  ? 'Search sessions by user or host...'
-                  : 'Search tunnel logs...',
-              prefixIcon: const Icon(Icons.search, size: 18),
-              suffixIcon: _query.isEmpty
-                  ? null
-                  : IconButton(
-                      icon: const Icon(Icons.clear, size: 18),
-                      onPressed: _clearSearch,
-                    ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   void _onScroll() {
-    if (_tab != _LogTab.sessions) return;
-    if (!_scrollController.hasClients) return;
-    final position = _scrollController.position;
-    if (position.pixels >= position.maxScrollExtent - 300) {
+    if (!_show.isTunnels && _scroll.position.extentAfter < 300) {
       ref.read(sessionLogsProvider.notifier).loadMore();
     }
   }
 
-  Future<void> _clearLogs() async {
-    if (_tab == _LogTab.sessions) {
-      await _clearSessionLogs();
-    } else {
-      await _clearTunnelLogs();
-    }
-  }
-
-  Future<void> _clearSessionLogs() async {
-    final state = ref.read(sessionLogsProvider).valueOrNull;
-    final count = state?.total ?? 0;
-    final confirmed = await _confirmClear(
-      title: 'Clear session logs?',
-      message: count == 0
-          ? 'All logged sessions will be removed. This cannot be undone.'
-          : 'Remove all $count logged session(s)? This cannot be undone.',
-    );
-    if (confirmed == true) {
-      await ref.read(sessionLogsProvider.notifier).clearAll();
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Session logs cleared')));
-    }
-  }
-
-  Future<void> _clearTunnelLogs() async {
-    final confirmed = await _confirmClear(
-      title: 'Clear tunnel logs?',
-      message:
-          'All tunnel event entries will be removed. '
-          'This cannot be undone.',
-    );
-    if (confirmed == true) {
-      await ref.read(appDatabaseProvider).clearTunnelLogs();
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Tunnel logs cleared')));
-    }
-  }
-
-  Future<bool?> _confirmClear({
-    required String title,
-    required String message,
-  }) {
-    return showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: Text(message),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.danger,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Clear'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final logsAsync = ref.watch(sessionLogsProvider);
-    final tunnelLogsAsync = ref.watch(tunnelLogsProvider);
-
-    final Widget countLabel = _tab == _LogTab.sessions
-        ? logsAsync.when(
-            skipLoadingOnReload: true,
-            loading: () => const SizedBox.shrink(),
-            error: (_, _) => const SizedBox.shrink(),
-            data: (state) => Text(
-              '${state.total} total',
-              style: TextStyle(fontSize: 12, color: AppColors.textFaint),
-            ),
-          )
-        : tunnelLogsAsync.when(
-            skipLoadingOnReload: true,
-            loading: () => const SizedBox.shrink(),
-            error: (_, _) => const SizedBox.shrink(),
-            data: (logs) => Text(
-              '${logs.length} recent',
-              style: TextStyle(fontSize: 12, color: AppColors.textFaint),
-            ),
-          );
-
-    Widget buildClearButton({bool compact = false}) => TextButton.icon(
-      onPressed: _clearLogs,
-      icon: const Icon(Icons.delete_sweep_outlined, size: 15),
-      label: const Text('Clear logs'),
-      style: TextButton.styleFrom(
-        foregroundColor: AppColors.danger,
-
-        visualDensity: compact ? VisualDensity.compact : null,
-        tapTargetSize: compact ? MaterialTapTargetSize.shrinkWrap : null,
-        padding: compact ? const EdgeInsets.symmetric(horizontal: 10) : null,
-      ),
-    );
-
-    final Widget content = Expanded(
-      child: _tab == _LogTab.sessions
-          ? _buildSessions(logsAsync)
-          : _buildTunnelLogs(tunnelLogsAsync),
-    );
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final compact = constraints.maxWidth < 600;
-        if (!compact) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                height: 48,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  border: Border(bottom: BorderSide(color: AppColors.border)),
-                ),
-                child: Row(
-                  children: [
-                    _TabButton(
-                      label: 'Sessions',
-                      selected: _tab == _LogTab.sessions,
-                      onTap: () => _setTab(_LogTab.sessions),
-                    ),
-                    const SizedBox(width: 6),
-                    _TabButton(
-                      label: 'Tunnels',
-                      selected: _tab == _LogTab.tunnels,
-                      onTap: () => _setTab(_LogTab.tunnels),
-                    ),
-                    const Spacer(),
-                    countLabel,
-                    const SizedBox(width: 12),
-                    buildClearButton(),
-                  ],
-                ),
-              ),
-              _buildSearchBar(),
-              content,
-            ],
-          );
-        }
-
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                border: Border(bottom: BorderSide(color: AppColors.border)),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _TabButton(
-                    label: 'Sessions',
-                    selected: _tab == _LogTab.sessions,
-                    onTap: () => setState(() => _tab = _LogTab.sessions),
-                  ),
-                  const SizedBox(width: 6),
-                  _TabButton(
-                    label: 'Tunnels',
-                    selected: _tab == _LogTab.tunnels,
-                    onTap: () => setState(() => _tab = _LogTab.tunnels),
-                  ),
-                  const Spacer(),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      buildClearButton(compact: true),
-                      const SizedBox(height: 2),
-
-                      Padding(
-                        padding: const EdgeInsets.only(right: 10),
-                        child: countLabel,
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            _buildSearchBar(),
-            content,
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _buildSessions(AsyncValue<SessionLogsState> logsAsync) {
-    return logsAsync.when(
-      skipLoadingOnReload: true,
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, _) => Center(child: Text('Error: $e')),
-      data: (state) {
-        if (state.logs.isEmpty) {
-          return _query.trim().isEmpty
-              ? const _SessionEmptyState()
-              : const _NoResults();
-        }
-        return ListView.separated(
-          controller: _scrollController,
-          padding: const EdgeInsets.all(20),
-          itemCount: state.logs.length + (state.hasMore ? 1 : 0),
-          separatorBuilder: (_, _) => const SizedBox(height: 8),
-          itemBuilder: (context, index) {
-            if (index >= state.logs.length) {
-              return _LoadMoreTile(
-                loading: state.loadingMore,
-                onLoadMore: () =>
-                    ref.read(sessionLogsProvider.notifier).loadMore(),
-              );
-            }
-            return _LogTile(log: state.logs[index]);
+  void _load() {
+    if (_show.isTunnels) return;
+    ref
+        .read(sessionLogsProvider.notifier)
+        .setFilter(
+          query: _query,
+          active: switch (_show) {
+            _Show.active => true,
+            _Show.ended => false,
+            _ => null,
           },
         );
-      },
+  }
+
+  Future<void> _clear() async {
+    final tunnels = _show.isTunnels;
+    final confirmed = await confirmDanger(
+      context,
+      title: tunnels ? 'Clear tunnel logs?' : 'Clear logs?',
+      message: tunnels
+          ? 'Remove everything that was written down about your tunnels? This '
+                'cannot be undone.'
+          : 'Remove all logged sessions? This cannot be undone.',
+      action: 'Clear',
+    );
+    if (!confirmed) return;
+    if (tunnels) {
+      await ref.read(appDatabaseProvider).clearTunnelLogs();
+    } else {
+      await ref.read(sessionLogsProvider.notifier).clearAll();
+    }
+    if (!mounted) return;
+    _search.clear();
+    setState(() {
+      _query = '';
+      _show = tunnels ? _Show.tunnels : _Show.all;
+    });
+    _load();
+    showMessage(context, 'Logs cleared');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sessions = ref.watch(sessionLogsProvider).valueOrNull;
+    final tunnelLogs = ref.watch(tunnelLogsProvider).valueOrNull;
+    final tunnels = _show.isTunnels;
+    final count = tunnels ? tunnelLogs?.length ?? 0 : sessions?.total ?? 0;
+
+    return AppPage(
+      controller: _scroll,
+      title: 'Logs',
+      sub: count == 0
+          ? tunnels
+                ? 'What your tunnels did and why one failed'
+                : 'When you connected and for how long'
+          : '${plural(count, tunnels ? 'tunnel event' : 'session')}, newest first',
+      actions: [
+        OutlinedButton(
+          onPressed: count == 0 ? null : _clear,
+          child: const Text('Clear logs'),
+        ),
+      ],
+      search: SearchBox(
+        controller: _search,
+        hint: 'Search logs',
+        onChanged: (value) {
+          setState(() => _query = value);
+          _load();
+        },
+      ),
+      filters: FilterChips(
+        options: [for (final show in _Show.values) (show, show.label)],
+        value: _show,
+        onChanged: (show) {
+          setState(() => _show = show);
+          _load();
+        },
+      ),
+      slivers: tunnels ? _tunnelRows(tunnelLogs) : _sessionRows(sessions),
     );
   }
 
-  Widget _buildTunnelLogs(AsyncValue<List<TunnelLog>> logsAsync) {
-    return logsAsync.when(
-      skipLoadingOnReload: true,
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, _) => Center(child: Text('Error: $e')),
-      data: (logs) {
-        if (logs.isEmpty) {
-          return const _TunnelEmptyState();
-        }
-        final q = _query.trim().toLowerCase();
-        final filtered = q.isEmpty
-            ? logs
-            : logs
-                  .where(
-                    (l) =>
-                        l.tunnelName.toLowerCase().contains(q) ||
-                        l.tunnelType.toLowerCase().contains(q) ||
-                        l.message.toLowerCase().contains(q),
-                  )
-                  .toList();
-        if (filtered.isEmpty) {
-          return const _NoResults();
-        }
-        return ListView.separated(
-          padding: const EdgeInsets.all(20),
-          itemCount: filtered.length,
-          separatorBuilder: (_, _) => const SizedBox(height: 8),
-          itemBuilder: (context, index) => _TunnelLogTile(log: filtered[index]),
+  Widget _fill(Widget child) =>
+      SliverFillRemaining(hasScrollBody: false, child: child);
+
+  Widget _rows(int count, Widget Function(int index) row) => SliverPadding(
+    padding: AppPage.padding(context),
+    sliver: SliverListBox(
+      itemCount: count,
+      itemBuilder: (context, index) => row(index),
+    ),
+  );
+
+  List<Widget> _sessionRows(SessionLogsState? state) {
+    if (state == null) {
+      return [_fill(const Center(child: CircularProgressIndicator()))];
+    }
+    if (state.logs.isEmpty) {
+      return [
+        _fill(
+          _query.trim().isNotEmpty
+              ? const NoResults()
+              : _show != _Show.all
+              ? const NoResults('Nothing here')
+              : const EmptyPage(
+                  icon: Icons.receipt_long_outlined,
+                  title: 'No sessions yet',
+                  message:
+                      'Every connection is written down here with its start, '
+                      'end and duration.',
+                ),
+        ),
+      ];
+    }
+    final hosts = ref.watch(scopedHostsProvider).valueOrNull ?? const [];
+    return [
+      _rows(state.logs.length, (index) {
+        final log = state.logs[index];
+        return _SessionRow(
+          log: log,
+          host: hosts
+              .where(
+                (host) =>
+                    host.address == log.address &&
+                    (host.username.isEmpty || host.username == log.username),
+              )
+              .firstOrNull,
         );
-      },
-    );
-  }
-}
-
-class _NoResults extends StatelessWidget {
-  const _NoResults();
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.search_off, size: 34, color: AppColors.textFaint),
-          const SizedBox(height: 12),
-          Text(
-            'No matching logs',
-            style: TextStyle(fontSize: 14, color: AppColors.textSecondary),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _TabButton extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _TabButton({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(7),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-        decoration: BoxDecoration(
-          color: selected ? AppColors.accentMuted : Colors.transparent,
-          borderRadius: BorderRadius.circular(7),
-          border: Border.all(
-            color: selected ? AppColors.accentBorder : AppColors.border,
+      }),
+      if (state.hasMore)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.only(top: 16),
+            child: Center(
+              child: OutlinedButton(
+                onPressed: state.loadingMore
+                    ? null
+                    : ref.read(sessionLogsProvider.notifier).loadMore,
+                child: Text(state.loadingMore ? 'Loading' : 'Show more'),
+              ),
+            ),
           ),
         ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-            color: selected ? AppColors.accent : AppColors.textSecondary,
-          ),
+    ];
+  }
+
+  List<Widget> _tunnelRows(List<TunnelLog>? logs) {
+    if (logs == null) {
+      return [_fill(const Center(child: CircularProgressIndicator()))];
+    }
+    final q = _query.trim().toLowerCase();
+    final shown = [
+      for (final log in logs)
+        if (_show == _Show.tunnels || log.level == 'error')
+          if ([
+            log.tunnelName,
+            tunnelTypeName(log.tunnelType),
+            log.message,
+          ].any((text) => text.toLowerCase().contains(q)))
+            log,
+    ];
+    if (shown.isEmpty) {
+      return [
+        _fill(
+          q.isNotEmpty
+              ? const NoResults()
+              : logs.isNotEmpty
+              ? const NoResults('Nothing here')
+              : const EmptyPage(
+                  icon: Icons.lan_outlined,
+                  title: 'Nothing about tunnels yet',
+                  message:
+                      'When a tunnel starts, stops or fails, it is written '
+                      'down here with the full error.',
+                ),
         ),
+      ];
+    }
+    return [
+      _rows(
+        shown.length,
+        (index) =>
+            _TunnelLogRow(key: ValueKey(shown[index].id), log: shown[index]),
       ),
-    );
+    ];
   }
 }
 
-class _LoadMoreTile extends StatelessWidget {
-  final bool loading;
-  final VoidCallback onLoadMore;
+class _SessionRow extends ConsumerWidget {
+  const _SessionRow({required this.log, required this.host});
 
-  const _LoadMoreTile({required this.loading, required this.onLoadMore});
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: loading
-          ? const SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : TextButton(onPressed: onLoadMore, child: const Text('Load more')),
-    );
-  }
-}
-
-class _SessionEmptyState extends StatelessWidget {
-  const _SessionEmptyState();
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 64,
-            height: 64,
-            decoration: BoxDecoration(
-              color: AppColors.accentMuted,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: AppColors.accentBorder),
-            ),
-            child: Icon(
-              Icons.receipt_long_outlined,
-              size: 30,
-              color: AppColors.accent,
-            ),
-          ),
-          const SizedBox(height: 20),
-          const Text(
-            'No sessions logged yet',
-            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            'Every SSH connection is recorded here with its connect and '
-            'disconnect times.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 13.5,
-              height: 1.5,
-              color: AppColors.textSecondary,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _TunnelEmptyState extends StatelessWidget {
-  const _TunnelEmptyState();
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 64,
-            height: 64,
-            decoration: BoxDecoration(
-              color: AppColors.accentMuted,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: AppColors.accentBorder),
-            ),
-            child: Icon(Icons.lan_outlined, size: 30, color: AppColors.accent),
-          ),
-          const SizedBox(height: 20),
-          const Text(
-            'No tunnel events yet',
-            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            'Tunnel starts, stops and errors are recorded here — including '
-            'the full error message and stack trace when a tunnel fails.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 13.5,
-              height: 1.5,
-              color: AppColors.textSecondary,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _LogTile extends StatelessWidget {
   final SessionLog log;
 
-  const _LogTile({required this.log});
+  /// The saved host this session was for, if there still is one.
+  final Host? host;
 
   @override
-  Widget build(BuildContext context) {
-    final stillConnected = log.disconnectedAt == null;
-    final duration = stillConnected
-        ? null
-        : log.disconnectedAt!.difference(log.connectedAt);
-
-    final Widget statusIcon = Container(
-      width: 34,
-      height: 34,
-      decoration: BoxDecoration(
-        color: stillConnected ? AppColors.accentMuted : AppColors.surfaceAlt,
-        borderRadius: BorderRadius.circular(9),
-      ),
-      child: Icon(
-        stillConnected ? Icons.link : Icons.link_off,
-        size: 16,
-        color: stillConnected ? AppColors.accent : AppColors.textFaint,
-      ),
+  Widget build(BuildContext context, WidgetRef ref) {
+    final host = this.host;
+    final ended = log.disconnectedAt;
+    final login = log.username.isEmpty
+        ? log.address
+        : '${log.username}@${log.address}';
+    final started = formatMinute(log.connectedAt);
+    final small = TextStyle(
+      fontSize: 12.5,
+      color: AppColors.textSecondary,
+      fontFeatures: const [FontFeature.tabularFigures()],
     );
-
-    final Widget title = Text(
-      '${log.username}@${log.address}',
-      overflow: TextOverflow.ellipsis,
-      style: const TextStyle(
-        fontSize: 13.5,
-        fontWeight: FontWeight.w600,
-        fontFamily: 'JetBrainsMono',
-      ),
-    );
-
-    final Widget connectedLine = Text(
-      'Connected ${_formatDate(log.connectedAt)}'
-      '${stillConnected ? ' — still connected' : ''}',
-      style: TextStyle(fontSize: 12, color: AppColors.textFaint),
-    );
-
-    final Widget activeBadge = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: AppColors.accentMuted,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: AppColors.accentBorder),
-      ),
-      child: Text(
-        'ACTIVE',
-        style: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.8,
-          color: AppColors.accent,
-        ),
-      ),
-    );
-
-    Widget? disconnectedDetails({required CrossAxisAlignment align}) =>
-        stillConnected
-        ? null
-        : Column(
-            crossAxisAlignment: align,
-            children: [
-              Text(
-                'Disconnected ${_formatDate(log.disconnectedAt!)}',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textFaint,
-                  fontFeatures: [FontFeature.tabularFigures()],
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                'Duration ${_formatDuration(duration!)}',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textSecondary,
-                  fontFeatures: [FontFeature.tabularFigures()],
-                ),
-              ),
-            ],
-          );
-
     return LayoutBuilder(
       builder: (context, constraints) {
-        final compact = constraints.maxWidth < 480;
-        return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          decoration: BoxDecoration(
-            color: AppColors.card,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: AppColors.border),
-          ),
-          child: compact
-              ? Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    statusIcon,
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Flexible(child: title),
-                              if (stillConnected) ...[
-                                const SizedBox(width: 8),
-                                activeBadge,
-                              ],
-                            ],
-                          ),
-                          const SizedBox(height: 3),
-                          connectedLine,
-
-                          if (!stillConnected) ...[
-                            const SizedBox(height: 3),
-                            disconnectedDetails(
-                              align: CrossAxisAlignment.start,
-                            )!,
-                          ],
-                        ],
+        final narrow = constraints.maxWidth < 560;
+        return ListRow(
+          child: Row(
+            children: [
+              IconTile(
+                host == null ? Icons.terminal : hostIcon(host),
+                small: true,
+                color: host == null
+                    ? null
+                    : hostColor(
+                        host,
+                        ref.watch(scopedGroupsProvider).valueOrNull ?? const [],
                       ),
-                    ),
-                  ],
-                )
-              : Row(
-                  children: [
-                    statusIcon,
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          title,
-                          const SizedBox(height: 3),
-                          connectedLine,
-                        ],
+              ),
+              const SizedBox(width: 13),
+              Expanded(
+                child: Tooltip(
+                  message: ended == null
+                      ? 'Connected ${formatSecond(log.connectedAt)}'
+                      : 'Connected ${formatSecond(log.connectedAt)}\n'
+                            'Ended ${formatSecond(ended)}',
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      CardText(
+                        host?.name ?? log.address,
+                        login,
+                        titleSize: 13.5,
                       ),
-                    ),
-                    if (stillConnected)
-                      activeBadge
-                    else
-                      disconnectedDetails(align: CrossAxisAlignment.end)!,
-                  ],
-                ),
-        );
-      },
-    );
-  }
-
-  String _formatDate(DateTime date) {
-    final local = date.toLocal();
-    String two(int v) => v.toString().padLeft(2, '0');
-    return '${local.year}-${two(local.month)}-${two(local.day)} '
-        '${two(local.hour)}:${two(local.minute)}:${two(local.second)}';
-  }
-
-  String _formatDuration(Duration d) {
-    String two(int v) => v.toString().padLeft(2, '0');
-    final hours = d.inHours;
-    final minutes = d.inMinutes % 60;
-    final seconds = d.inSeconds % 60;
-    if (hours > 0) return '$hours:${two(minutes)}:${two(seconds)} h';
-    if (minutes > 0) return '$minutes:${two(seconds)} min';
-    return '$seconds s';
-  }
-}
-
-class _TunnelLogTile extends StatelessWidget {
-  final TunnelLog log;
-
-  const _TunnelLogTile({required this.log});
-
-  @override
-  Widget build(BuildContext context) {
-    final isError = log.level == 'error';
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: AppColors.card,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: isError
-              ? Colors.redAccent.withValues(alpha: 0.45)
-              : AppColors.border,
-        ),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: isError
-                  ? Colors.redAccent.withValues(alpha: 0.14)
-                  : AppColors.accentMuted,
-              borderRadius: BorderRadius.circular(9),
-            ),
-            child: Icon(
-              isError ? Icons.bolt : Icons.lan_outlined,
-              size: 16,
-              color: isError ? Colors.redAccent.shade200 : AppColors.accent,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        log.tunnelName,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.surfaceAlt,
-                        borderRadius: BorderRadius.circular(5),
-                        border: Border.all(color: AppColors.border),
-                      ),
-                      child: Text(
-                        log.tunnelType,
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontFamily: 'JetBrainsMono',
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    ),
-                    if (isError) ...[
-                      const SizedBox(width: 6),
-                      Text(
-                        'ERROR',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.8,
-                          color: Colors.redAccent.shade200,
-                        ),
-                      ),
+                      if (narrow) Text(started, style: small),
                     ],
-                  ],
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  _formatDate(log.createdAt),
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: AppColors.textFaint,
-                    fontFeatures: [FontFeature.tabularFigures()],
                   ),
                 ),
-                const SizedBox(height: 6),
-
-                SelectableText(
-                  log.message,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    height: 1.45,
-                    fontFamily: 'JetBrainsMono',
-                    color: isError
-                        ? Colors.redAccent.shade100
-                        : AppColors.textSecondary,
+              ),
+              const SizedBox(width: 12),
+              Pill(
+                ended == null ? 'Active' : 'Ended',
+                kind: ended == null ? PillKind.ok : PillKind.plain,
+              ),
+              if (!narrow) ...[
+                SizedBox(
+                  width: 150,
+                  child: Text(
+                    started,
+                    textAlign: TextAlign.right,
+                    style: small,
+                  ),
+                ),
+                SizedBox(
+                  width: 96,
+                  child: Text(
+                    ended == null
+                        ? ''
+                        : formatDuration(ended.difference(log.connectedAt)),
+                    textAlign: TextAlign.right,
+                    style: small,
                   ),
                 ),
               ],
-            ),
+              const SizedBox(width: 6),
+              if (host == null)
+                const SizedBox(width: 32)
+              else
+                ToolButton(
+                  icon: protocolIcon(HostProtocol.fromId(host.protocol)),
+                  tooltip: 'Connect to ${host.name}',
+                  onTap: () => connectSavedHost(context, ref, host),
+                ),
+            ],
           ),
+        );
+      },
+    );
+  }
+}
+
+/// Shows the first line; a click opens the whole message.
+class _TunnelLogRow extends StatefulWidget {
+  const _TunnelLogRow({super.key, required this.log});
+
+  final TunnelLog log;
+
+  @override
+  State<_TunnelLogRow> createState() => _TunnelLogRowState();
+}
+
+class _TunnelLogRowState extends State<_TunnelLogRow> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final log = widget.log;
+    final failed = log.level == 'error';
+    final message = log.message.trim();
+    final long = message.contains('\n') || message.length > 70;
+    return ListRow(
+      onTap: long ? () => setState(() => _open = !_open) : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const IconTile(Icons.lan_outlined, small: true),
+              const SizedBox(width: 13),
+              Expanded(
+                child: CardText(
+                  log.tunnelName,
+                  message.split('\n').first,
+                  titleSize: 13.5,
+                ),
+              ),
+              if (failed) ...[
+                const SizedBox(width: 12),
+                const Pill('Failed', kind: PillKind.bad),
+              ],
+              const SizedBox(width: 12),
+              Tooltip(
+                message: formatSecond(log.createdAt),
+                child: Text(
+                  timeAgo(log.createdAt),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              SizedBox(
+                width: 26,
+                child: long
+                    ? Icon(
+                        _open
+                            ? Icons.keyboard_arrow_up
+                            : Icons.keyboard_arrow_down,
+                        size: 18,
+                        color: AppColors.textSecondary,
+                      )
+                    : null,
+              ),
+            ],
+          ),
+          if (_open)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(0, 10, 4, 4),
+              child: CodeBox(child: SelectableText(message)),
+            ),
         ],
       ),
     );
-  }
-
-  String _formatDate(DateTime date) {
-    final local = date.toLocal();
-    String two(int v) => v.toString().padLeft(2, '0');
-    return '${local.year}-${two(local.month)}-${two(local.day)} '
-        '${two(local.hour)}:${two(local.minute)}:${two(local.second)}';
   }
 }

@@ -16,6 +16,13 @@ import 'tunnel_service.dart';
 
 enum TunnelStatus { stopped, connecting, running, error }
 
+typedef UnknownServer = ({
+  String address,
+  int port,
+  String keyType,
+  String fingerprint,
+});
+
 class RunningTunnel {
   final String id;
 
@@ -23,6 +30,9 @@ class RunningTunnel {
 
   TunnelStatus status = TunnelStatus.stopped;
   String? error;
+
+  /// Set while the tunnel waits for an answer to "do you trust this server?".
+  UnknownServer? unknownServer;
 
   int? actualBindPort;
 
@@ -102,10 +112,10 @@ class TunnelManager extends ChangeNotifier {
       if (creds == null) {
         throw StateError(
           tunnel.hostId != null
-              ? 'No usable credentials for "${tunnel.name}": the linked host '
-                    'has no username/password/key configured.'
-              : 'No usable credentials for "${tunnel.name}": set the server '
-                    'address, username and password/key on the tunnel.',
+              ? 'The host of this tunnel has no way to sign in. Give it a '
+                    'username and a password or key.'
+              : 'This tunnel has no way to sign in. Give it a server '
+                    'address, a username and a password or key.',
         );
       }
 
@@ -209,6 +219,7 @@ class TunnelManager extends ChangeNotifier {
   }
 
   void _abandonVerification(String id) {
+    _running[id]?.unknownServer = null;
     final completer = _pendingVerifications.remove(id);
     if (completer != null && !completer.isCompleted) completer.complete(false);
   }
@@ -331,8 +342,7 @@ class TunnelManager extends ChangeNotifier {
     final creds = await _resolveCredentialsForTunnel(tunnel);
     if (creds == null) {
       throw StateError(
-        'Credentials for "${tunnel.name}" are no longer '
-        'available.',
+        'The sign-in of "${tunnel.name}" is no longer available.',
       );
     }
     final keyMaterial = await _loadKeyMaterial(creds.keyId);
@@ -442,10 +452,13 @@ class TunnelManager extends ChangeNotifier {
   void resolveHostKeyVerification(String tunnelId, {required bool accept}) {
     final completer = _pendingVerifications.remove(tunnelId);
     if (completer == null) return;
-    if (!accept) {
-      final rt = _running[tunnelId];
+    final rt = _running[tunnelId]?..unknownServer = null;
+    if (accept) {
+      rt?.error = null;
+      notifyListeners();
+    } else {
       if (rt != null) {
-        rt.error = 'Connection cancelled: host key not trusted.';
+        rt.error = 'Stopped, because you did not trust the server.';
         rt.status = TunnelStatus.error;
         notifyListeners();
       }
@@ -641,7 +654,12 @@ class TunnelManager extends ChangeNotifier {
     final completer = Completer<bool>();
     _pendingVerifications[tunnelId] = completer;
     rt.status = TunnelStatus.connecting;
-    rt.error = 'Awaiting host-key verification...';
+    rt.unknownServer = (
+      address: address,
+      port: port,
+      keyType: type,
+      fingerprint: fingerprint,
+    );
     notifyListeners();
     return completer.future.then((accepted) {
       if (accepted) {
@@ -780,5 +798,6 @@ String _friendlyError(Object e) {
     return 'Could not connect$suffix — ${e.message}. '
         'Check the host address, port and your network.';
   }
+  if (e is StateError) return e.message;
   return e.toString();
 }

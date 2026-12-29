@@ -5,7 +5,8 @@ import 'package:connexia/core/remote/key_mapping.dart';
 import 'package:connexia/core/remote/remote_session.dart';
 import 'package:connexia/core/sync/team_providers.dart';
 import 'package:connexia/ui/screens/remote_screen.dart';
-import 'package:connexia/ui/screens/snippets_screen.dart';
+import 'package:connexia/ui/widgets/line_icon.dart';
+import 'package:connexia/ui/widgets/snippet_panel.dart';
 import 'package:connexia/ui/state/nav.dart';
 import 'package:connexia/ui/state/providers.dart';
 import 'package:flutter/foundation.dart';
@@ -114,13 +115,41 @@ void main() {
         (_) {},
       );
 
+  Finder icon(LineShape shape) => find.byWidgetPredicate(
+    (widget) => widget is LineIcon && widget.shape == shape,
+  );
+
+  testWidgets('the toolbar makes room and comes back', (tester) async {
+    await pump(tester);
+    expect(find.text('Test'), findsNothing, reason: 'the tab has the name');
+    final button = find.byTooltip('Send Ctrl+Alt+Del');
+    await tester.pump(const Duration(seconds: 3));
+    expect(button, findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+    expect(button, findsNothing);
+
+    await tester.tap(icon(LineShape.chevronDown));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(button);
+    expect(keys.events, hasLength(6));
+
+    // It is of no use without a connection.
+    session.markDisconnected(null);
+    await tester.pump();
+    await tester.pump();
+    expect(button, findsNothing);
+  });
+
   testWidgets('the Windows keyboard lock follows focus and connection', (
     tester,
   ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     try {
       await pump(tester);
-      await tester.tap(find.byIcon(Icons.keyboard_outlined));
+      await tester.tap(icon(LineShape.lock));
       await tester.pump();
       expect(locks, [true]);
 
@@ -172,10 +201,12 @@ void main() {
     container.read(terminalSnippetsOpenProvider.notifier).state = true;
     await tester.pump();
     await tester.pump();
+    // They slide in.
+    await tester.pump(const Duration(milliseconds: 250));
 
-    await tester.tap(find.text('Greeting'));
+    await tester.tap(find.text('Type'));
     await tester.pump(const Duration(milliseconds: 40));
-    await tester.tap(find.text('Greeting'));
+    await tester.tap(find.text('Type'));
     await tester.pump();
     for (var i = 0; i < 40; i++) {
       await tester.pump(const Duration(milliseconds: 30));
@@ -193,5 +224,20 @@ void main() {
     await tester.pump();
     expect(find.byType(SnippetEditorPanel), findsOneWidget);
     expect(container.read(snippetEditorRequestProvider), isNull);
+  });
+
+  test('every icon can be drawn', () {
+    for (final shape in LineShape.values) {
+      final lines = shape.path.computeMetrics().toList();
+      expect(lines, isNotEmpty, reason: shape.name);
+      for (final line in lines) {
+        for (var i = 0; i <= 20; i++) {
+          final at = line.getTangentForOffset(line.length * i / 20)?.position;
+          if (at == null) continue;
+          expect(at.dx, inInclusiveRange(1, 23), reason: shape.name);
+          expect(at.dy, inInclusiveRange(1, 23), reason: shape.name);
+        }
+      }
+    }
   });
 }

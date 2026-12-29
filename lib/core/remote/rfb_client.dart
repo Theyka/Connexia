@@ -202,10 +202,7 @@ class RfbClient {
 
   Future<void> _readServerInit() async {
     final header = await _reader!.read(20);
-    _setDesktopSize(
-      (header[0] << 8) | header[1],
-      (header[2] << 8) | header[3],
-    );
+    _setDesktopSize((header[0] << 8) | header[1], (header[2] << 8) | header[3]);
 
     await _readText(); // desktop name
   }

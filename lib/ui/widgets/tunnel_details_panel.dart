@@ -1,4 +1,4 @@
-import 'package:drift/drift.dart' as drift;
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
@@ -7,443 +7,401 @@ import '../../core/db/database.dart';
 import '../../core/host_protocol.dart';
 import '../../core/sync/team_controller.dart';
 import '../state/providers.dart';
-import '../theme/app_colors.dart';
+import '../utils/host_icons.dart';
+import 'key_select_field.dart';
+import 'kit.dart';
 import 'select_field.dart';
+import 'side_panel.dart';
 
+const _types = <(String, String, IconData?)>[
+  ('local', 'Local', Icons.input_outlined),
+  ('remote', 'Remote', Icons.arrow_outward_outlined),
+  ('dynamic', 'Proxy', Icons.hub_outlined),
+];
+
+String tunnelTypeName(String type) =>
+    _types.where((entry) => entry.$1 == type).firstOrNull?.$2 ?? type;
+
+String _typeHelp(String type) => switch (type) {
+  'remote' => 'Opens a service of your computer on the server.',
+  'dynamic' => 'Sends any traffic through the server (SOCKS5 proxy).',
+  _ => 'Opens a service of the server on your computer.',
+};
+
+/// The form for a tunnel; without a [tunnel] it makes a new one.
 class TunnelDetailsPanel extends ConsumerStatefulWidget {
-  final Tunnel? tunnel;
-  final bool creating;
-  final VoidCallback onClose;
-
   const TunnelDetailsPanel({
     super.key,
     this.tunnel,
-    this.creating = false,
     required this.onClose,
+    this.onDelete,
   });
+
+  final Tunnel? tunnel;
+  final VoidCallback onClose;
+  final VoidCallback? onDelete;
 
   @override
   ConsumerState<TunnelDetailsPanel> createState() => _TunnelDetailsPanelState();
 }
 
 class _TunnelDetailsPanelState extends ConsumerState<TunnelDetailsPanel> {
-  late final TextEditingController _name;
-  late final TextEditingController _bindAddress;
-  late final TextEditingController _bindPort;
-  late final TextEditingController _targetHost;
-  late final TextEditingController _targetPort;
-  late String _type;
-  late bool _autoStart;
-  String? _hostId;
-  late final TextEditingController _username;
-  late String _authType;
-  String? _keyId;
-  late final TextEditingController _password;
-  late final TextEditingController _serverAddress;
-  late final TextEditingController _serverPort;
-  late final TextEditingController _notes;
-  int? _color;
+  late final Tunnel? _tunnel = widget.tunnel;
+
+  late final _name = TextEditingController(text: _tunnel?.name);
+  late final _bindAddress = TextEditingController(
+    text: _tunnel?.bindAddress ?? '127.0.0.1',
+  );
+  late final _bindPort = TextEditingController(
+    text: _tunnel?.bindPort?.toString(),
+  );
+  late final _targetHost = TextEditingController(text: _tunnel?.targetHost);
+  late final _targetPort = TextEditingController(
+    text: _tunnel?.targetPort?.toString(),
+  );
+  late final _serverAddress = TextEditingController(text: _tunnel?.address);
+  late final _serverPort = TextEditingController(
+    text: _tunnel?.port.toString(),
+  );
+  late final _username = TextEditingController(text: _tunnel?.username);
+  final _password = TextEditingController();
+  late final _notes = TextEditingController(text: _tunnel?.notes);
+
+  late String _type = _tunnel?.type ?? 'local';
+  late bool _autoStart = _tunnel?.autoStart ?? false;
+  late String? _hostId = _tunnel?.hostId;
+  late String _authType = _tunnel?.authType ?? '';
+  late String? _keyId = _tunnel?.keyId;
+  String? _nameError;
 
   /// The workspace the tunnel is in, or will be created in.
-  String? _workspaceId;
+  late final String? _workspaceId;
+  List<Host> _hosts = const [];
+  List<Identity> _identities = const [];
+
+  List<TextEditingController> get _ports => [
+    _bindPort,
+    _targetPort,
+    _serverPort,
+  ];
+
+  List<TextEditingController> get _controllers => [
+    _name,
+    _bindAddress,
+    _targetHost,
+    _serverAddress,
+    _username,
+    _password,
+    _notes,
+    ..._ports,
+  ];
 
   @override
   void initState() {
     super.initState();
-    final t = widget.tunnel;
-    _workspaceId = t != null
-        ? t.workspaceId
+    _workspaceId = _tunnel != null
+        ? _tunnel.workspaceId
         : ref.read(activeWorkspaceIdProvider);
-    _name = TextEditingController(text: t?.name ?? '');
-    _bindAddress = TextEditingController(text: t?.bindAddress ?? '127.0.0.1');
-    _bindPort = TextEditingController(text: t?.bindPort?.toString() ?? '');
-    _targetHost = TextEditingController(text: t?.targetHost ?? '');
-    _targetPort = TextEditingController(text: t?.targetPort?.toString() ?? '');
-    _type = t?.type ?? 'local';
-    _autoStart = t?.autoStart ?? false;
-    _hostId = t?.hostId;
-    _username = TextEditingController(text: t?.username ?? '');
-    _authType = t?.authType ?? '';
-    _keyId = t?.keyId;
-    _password = TextEditingController(text: '');
-    _serverAddress = TextEditingController(text: t?.address ?? '');
-    _serverPort = TextEditingController(text: t?.port.toString());
-    _notes = TextEditingController(text: t?.notes ?? '');
-    _color = t?.color;
+    _load();
+  }
+
+  Future<void> _load() async {
+    final db = ref.read(appDatabaseProvider);
+    final hosts = await db.allHostsInScope(_workspaceId);
+    final identities = await db.allIdentitiesInScope(_workspaceId);
+    if (!mounted) return;
+    setState(() {
+      // Only SSH can forward ports.
+      _hosts = [
+        for (final host in hosts)
+          if (host.protocol == HostProtocol.ssh.id) host,
+      ];
+      _identities = identities;
+    });
   }
 
   @override
   void dispose() {
-    _name.dispose();
-    _bindAddress.dispose();
-    _bindPort.dispose();
-    _targetHost.dispose();
-    _targetPort.dispose();
-    _username.dispose();
-    _password.dispose();
-    _serverAddress.dispose();
-    _serverPort.dispose();
-    _notes.dispose();
+    for (final controller in _controllers) {
+      controller.dispose();
+    }
     super.dispose();
   }
 
   Future<void> _save() async {
     final name = _name.text.trim();
-    if (name.isEmpty) return;
-
-    final bindAddr = _bindAddress.text.trim().isEmpty
-        ? '127.0.0.1'
-        : _bindAddress.text.trim();
-    final bindPort = int.tryParse(_bindPort.text.trim());
-    final targetPort = int.tryParse(_targetPort.text.trim());
-
-    String? encryptedPassword;
-    if (_authType == 'password' && _password.text.isNotEmpty) {
-      try {
-        encryptedPassword = await ref
-            .read(vaultProvider)
-            .encrypt(_password.text);
-      } catch (_) {}
-    } else if (widget.tunnel != null &&
-        _authType == 'password' &&
-        _password.text.isEmpty) {
-      encryptedPassword = widget.tunnel!.encryptedPassword;
+    setState(() => _nameError = name.isEmpty ? 'Give the tunnel a name' : null);
+    if (name.isEmpty || _ports.any((port) => portError(port.text) != null)) {
+      return;
     }
 
-    final standalone = _hostId == null;
-    final serverAddr = standalone
-        ? (_serverAddress.text.trim().isEmpty
-              ? null
-              : _serverAddress.text.trim())
-        : null;
-    final serverPort = standalone
-        ? (int.tryParse(_serverPort.text.trim()) ?? 22)
-        : 22;
-    final inlineUsername = standalone && _username.text.trim().isNotEmpty
-        ? _username.text.trim()
-        : null;
-    final inlineAuthType = standalone && _authType.isNotEmpty
-        ? _authType
-        : null;
-    final inlineKeyId = standalone ? _keyId : null;
-    final inlinePassword = standalone ? encryptedPassword : null;
+    final ownServer = _hostId == null;
+    String? password;
+    if (ownServer && _authType == 'password') {
+      password = _password.text.isEmpty
+          ? _tunnel?.encryptedPassword
+          : await ref.read(vaultProvider).encrypt(_password.text);
+      if (!mounted) return;
+    }
+    String? text(TextEditingController controller) {
+      final value = controller.text.trim();
+      return value.isEmpty ? null : value;
+    }
+
+    int? port(TextEditingController controller) =>
+        int.tryParse(controller.text.trim());
 
     await ref
         .read(appDatabaseProvider)
         .upsertTunnel(
           TunnelsCompanion(
-            id: drift.Value(widget.tunnel?.id ?? const Uuid().v4()),
-            workspaceId: drift.Value(_workspaceId),
-            name: drift.Value(name),
-            hostId: drift.Value(_hostId),
-            type: drift.Value(_type),
-            address: drift.Value(serverAddr),
-            port: drift.Value(serverPort),
-            username: drift.Value(inlineUsername),
-            authType: drift.Value(inlineAuthType),
-            keyId: drift.Value(inlineKeyId),
-            encryptedPassword: drift.Value(inlinePassword),
-            bindAddress: drift.Value(bindAddr),
-            bindPort: drift.Value(bindPort),
-            targetHost: drift.Value(
-              _targetHost.text.trim().isEmpty ? null : _targetHost.text.trim(),
-            ),
-            targetPort: drift.Value(targetPort),
-            autoStart: drift.Value(_autoStart),
-            color: drift.Value(_color),
-            notes: drift.Value(_notes.text),
-            createdAt: drift.Value(widget.tunnel?.createdAt ?? DateTime.now()),
+            id: Value(_tunnel?.id ?? const Uuid().v4()),
+            workspaceId: Value(_workspaceId),
+            name: Value(name),
+            hostId: Value(_hostId),
+            type: Value(_type),
+            address: Value(ownServer ? text(_serverAddress) : null),
+            port: Value(ownServer ? port(_serverPort) ?? 22 : 22),
+            username: Value(ownServer ? text(_username) : null),
+            authType: Value(ownServer && _authType != '' ? _authType : null),
+            keyId: Value(ownServer && _authType == 'key' ? _keyId : null),
+            encryptedPassword: Value(password),
+            bindAddress: Value(text(_bindAddress) ?? '127.0.0.1'),
+            bindPort: Value(port(_bindPort)),
+            targetHost: Value(text(_targetHost)),
+            targetPort: Value(port(_targetPort)),
+            autoStart: Value(_autoStart),
+            color: Value(_tunnel?.color),
+            notes: Value(_notes.text),
+            createdAt: Value(_tunnel?.createdAt ?? DateTime.now()),
           ),
         );
-    if (!mounted) return;
-    widget.onClose();
+    if (mounted) widget.onClose();
   }
 
-  Future<List<Host>> _loadHosts() async {
-    final db = ref.read(appDatabaseProvider);
-    // Tunnels require a shell/forwarding channel, so only SSH hosts qualify.
-    return (await db.allHostsInScope(_workspaceId))
-        .where((h) => HostProtocol.fromId(h.protocol) == HostProtocol.ssh)
-        .toList();
-  }
+  Widget _portField(
+    TextEditingController controller, {
+    String label = 'Port',
+    String? hint,
+  }) => AppTextField(
+    label: label,
+    hint: hint,
+    controller: controller,
+    keyboardType: TextInputType.number,
+    errorText: portError(controller.text),
+    onChanged: (_) => setState(() {}),
+  );
 
-  Future<List<Identity>> _loadIdentities() async {
-    final db = ref.read(appDatabaseProvider);
-    return db.allIdentitiesInScope(_workspaceId);
-  }
+  Widget _addressAndPort(
+    TextEditingController address,
+    TextEditingController port, {
+    String? addressHint,
+    String? portHint,
+  }) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Expanded(
+        child: AppTextField(
+          label: 'Address',
+          hint: addressHint,
+          controller: address,
+        ),
+      ),
+      const SizedBox(width: 10),
+      SizedBox(width: 104, child: _portField(port, hint: portHint)),
+    ],
+  );
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      width: 360,
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        border: Border(left: BorderSide(color: AppColors.border)),
-      ),
-      child: Theme(
-        data: theme.copyWith(
-          textTheme: theme.textTheme.copyWith(
-            bodyLarge: TextStyle(fontSize: 13, color: AppColors.textPrimary),
-            bodyMedium: TextStyle(fontSize: 13, color: AppColors.textPrimary),
+    const gap = SizedBox(height: 12);
+    final remote = _type == 'remote';
+    return SidePanel(
+      tile: const IconTile(Icons.lan_outlined),
+      title: _tunnel == null ? 'New tunnel' : 'Edit tunnel',
+      subtitle: 'Runs while Connexia is open',
+      draft: () => [
+        for (final controller in _controllers) controller.text,
+        _type,
+        _autoStart,
+        _hostId,
+        _authType,
+        _keyId,
+      ],
+      onClose: widget.onClose,
+      footer: [
+        if (widget.onDelete != null)
+          PanelDeleteButton(tooltip: 'Delete tunnel', onTap: widget.onDelete)
+        else
+          OutlinedButton(
+            onPressed: widget.onClose,
+            child: const Text('Cancel'),
           ),
-          inputDecorationTheme: theme.inputDecorationTheme.copyWith(
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 12,
-              vertical: 12,
-            ),
-          ),
-        ),
-        child: Column(
+        FilledButton(onPressed: _save, child: const Text('Save tunnel')),
+      ],
+      children: [
+        PanelStep(
+          number: 1,
+          title: 'What it does',
+          first: true,
           children: [
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+            AppTextField(
+              label: 'Name',
+              hint: 'Production database',
+              controller: _name,
+              autofocus: !isPhone(context),
+              errorText: _nameError,
+              onChanged: (_) => setState(() => _nameError = null),
+            ),
+            gap,
+            ChoiceRow(
+              options: _types,
+              value: _type,
+              onChanged: (value) => setState(() => _type = value),
+            ),
+            const SizedBox(height: 8),
+            NoteText(_typeHelp(_type)),
+          ],
+        ),
+        PanelStep(
+          number: 2,
+          title: 'Server',
+          children: [
+            SelectField<String?>(
+              label: 'Host',
+              icon: Icons.dns_outlined,
+              value: _hostId,
+              options: [
+                const SelectOption(
+                  null,
+                  'Another server',
+                  subtitle: 'Enter its address and sign-in below',
+                ),
+                for (final host in _hosts)
+                  SelectOption(host.id, host.name, subtitle: hostLogin(host)),
+              ],
+              onChanged: (value) => setState(() => _hostId = value),
+            ),
+            if (_hostId == null) ...[
+              gap,
+              AppTextField(
+                label: 'Server address',
+                hint: 'server.example.com',
+                controller: _serverAddress,
+              ),
+              gap,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          widget.creating ? 'New tunnel' : 'Edit tunnel',
-                          style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Close',
-                        icon: const Icon(Icons.close, size: 20),
-                        onPressed: widget.onClose,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  _SectionLabel('General'),
-                  const SizedBox(height: 6),
-                  TextFormField(
-                    controller: _name,
-                    autofocus: true,
-                    decoration: const InputDecoration(labelText: 'Name'),
-                  ),
-                  const SizedBox(height: 10),
-                  SelectField<String>(
-                    value: _type,
-                    label: 'Type',
-                    options: const [
-                      SelectOption('local', 'Local forward (-L)'),
-                      SelectOption('dynamic', 'Dynamic / SOCKS5 (-D)'),
-                      SelectOption('remote', 'Remote forward (-R)'),
-                    ],
-                    onChanged: (v) => setState(() => _type = v ?? 'local'),
-                  ),
-                  const SizedBox(height: 10),
-                  SwitchListTile.adaptive(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Auto-start at launch'),
-                    subtitle: Text(
-                      'Connect this tunnel automatically when Connexia opens.',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
-                    value: _autoStart,
-                    onChanged: (v) => setState(() => _autoStart = v),
-                  ),
-                  const SizedBox(height: 18),
-                  _SectionLabel('Connection source'),
-                  const SizedBox(height: 6),
-                  FutureBuilder<List<Host>>(
-                    future: _loadHosts(),
-                    builder: (context, snap) {
-                      final hosts = snap.data ?? const <Host>[];
-                      return SelectField<String?>(
-                        value: _hostId,
-                        label: 'Linked host',
-                        icon: Icons.dns_outlined,
-                        searchable: hosts.length >= 8,
-                        options: [
-                          const SelectOption<String?>(
-                            null,
-                            'Standalone (no host)',
-                            subtitle: 'Enter credentials manually below',
-                          ),
-                          for (final h in hosts)
-                            SelectOption<String?>(
-                              h.id,
-                              h.name,
-                              subtitle: '${h.address}:${h.port}',
-                            ),
-                        ],
-                        helperText: 'Inherit credentials from this saved host.',
-                        onChanged: (v) => setState(() => _hostId = v),
-                      );
-                    },
-                  ),
-                  if (_hostId == null) ...[
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: _serverAddress,
-                      decoration: const InputDecoration(
-                        labelText: 'Server address',
-                        helperText: 'SSH server the tunnel connects to.',
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: _serverPort,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Server port',
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    SelectField<String>(
-                      value: _authType.isEmpty ? null : _authType,
-                      label: 'Authentication',
-                      icon: Icons.lock_outline,
-                      options: const [
-                        SelectOption('password', 'Password'),
-                        SelectOption('key', 'Private key'),
-                      ],
-                      onChanged: (v) => setState(() {
-                        _authType = v ?? '';
-                        if (_authType != 'key') _keyId = null;
-                      }),
-                    ),
-                    const SizedBox(height: 10),
-                    TextFormField(
+                  Expanded(
+                    child: AppTextField(
+                      label: 'Username',
+                      hint: 'root',
                       controller: _username,
-                      decoration: const InputDecoration(labelText: 'Username'),
-                    ),
-                    if (_authType == 'password') ...[
-                      const SizedBox(height: 10),
-                      TextFormField(
-                        controller: _password,
-                        obscureText: true,
-                        decoration: InputDecoration(
-                          labelText: widget.tunnel?.encryptedPassword != null
-                              ? 'New password (leave blank to keep)'
-                              : 'Password',
-                        ),
-                      ),
-                    ] else if (_authType == 'key') ...[
-                      const SizedBox(height: 10),
-                      FutureBuilder<List<Identity>>(
-                        future: _loadIdentities(),
-                        builder: (context, snap) {
-                          final ids = snap.data ?? const <Identity>[];
-                          return SelectField<String?>(
-                            value: _keyId,
-                            label: 'Identity',
-                            icon: Icons.vpn_key_outlined,
-                            searchable: ids.length >= 8,
-                            options: [
-                              for (final i in ids)
-                                SelectOption<String?>(
-                                  i.id,
-                                  i.name,
-                                  subtitle: i.comment.isNotEmpty
-                                      ? i.comment
-                                      : null,
-                                ),
-                            ],
-                            onChanged: (v) => setState(() => _keyId = v),
-                          );
-                        },
-                      ),
-                    ],
-                  ],
-                  const SizedBox(height: 18),
-                  _SectionLabel('Forward rule'),
-                  const SizedBox(height: 6),
-                  TextFormField(
-                    controller: _bindAddress,
-                    decoration: const InputDecoration(
-                      labelText: 'Bind address',
-                      helperText:
-                          '127.0.0.1 = loopback only; 0.0.0.0 = all interfaces.',
                     ),
                   ),
-                  const SizedBox(height: 10),
-                  TextFormField(
-                    controller: _bindPort,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Bind port',
-                      helperText: 'Leave blank to let the OS pick.',
-                    ),
-                  ),
-                  if (_type == 'local' || _type == 'remote') ...[
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: _targetHost,
-                      decoration: InputDecoration(
-                        labelText: 'Target host',
-                        helperText: _type == 'remote'
-                            ? 'Hostname or IP as seen from this device.'
-                            : 'Hostname or IP on the remote side.',
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: _targetPort,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Target port',
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 18),
-                  _SectionLabel('Notes'),
-                  const SizedBox(height: 6),
-                  TextFormField(
-                    controller: _notes,
-                    maxLines: 3,
-                    decoration: const InputDecoration(
-                      hintText: 'Optional notes…',
+                  const SizedBox(width: 10),
+                  SizedBox(
+                    width: 104,
+                    child: _portField(
+                      _serverPort,
+                      label: 'Server port',
+                      hint: '22',
                     ),
                   ),
                 ],
               ),
-            ),
-            Container(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-              decoration: BoxDecoration(
-                color: AppColors.surfaceAlt,
-                border: Border(top: BorderSide(color: AppColors.border)),
+              gap,
+              ChoiceRow(
+                options: const [
+                  ('password', 'Password', Icons.lock_outline),
+                  ('key', 'Key', Icons.vpn_key_outlined),
+                ],
+                value: _authType,
+                onChanged: (value) => setState(() => _authType = value),
               ),
-              child: FilledButton.icon(
-                onPressed: _save,
-                icon: const Icon(Icons.check, size: 16),
-                label: const Text('Save tunnel'),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(40),
+              if (_authType == 'password') ...[
+                gap,
+                AppTextField(
+                  label: 'Password',
+                  hint: _tunnel?.encryptedPassword == null
+                      ? null
+                      : 'Saved. Type here to replace it',
+                  controller: _password,
+                  secret: true,
                 ),
+              ],
+              if (_authType == 'key') ...[
+                gap,
+                KeySelectField(
+                  value: _keyId,
+                  identities: _identities,
+                  onChanged: (value) => setState(() => _keyId = value),
+                ),
+              ],
+            ],
+          ],
+        ),
+        PanelStep(
+          number: 3,
+          title: 'Ports',
+          children: [
+            _PortGroup(remote ? 'Open on the server' : 'Open on your computer'),
+            _addressAndPort(_bindAddress, _bindPort, portHint: 'Any free'),
+            const SizedBox(height: 8),
+            const NoteText(
+              'Use 0.0.0.0 to let other computers in your network use it too.',
+            ),
+            if (_type != 'dynamic') ...[
+              const SizedBox(height: 14),
+              _PortGroup(
+                remote
+                    ? 'Send to your computer'
+                    : 'Send to, seen from the server',
               ),
+              _addressAndPort(
+                _targetHost,
+                _targetPort,
+                addressHint: 'localhost',
+                portHint: '5432',
+              ),
+            ],
+          ],
+        ),
+        PanelStep(
+          children: [
+            SwitchRow(
+              title: 'Start with the app',
+              subtitle: 'Runs as soon as Connexia opens',
+              value: _autoStart,
+              onChanged: (value) => setState(() => _autoStart = value),
+            ),
+            const SizedBox(height: 14),
+            AppTextField(
+              label: 'Notes',
+              hint: 'Anything worth remembering',
+              controller: _notes,
+              minLines: 3,
+              maxLines: 8,
             ),
           ],
         ),
-      ),
+      ],
     );
   }
 }
 
-class _SectionLabel extends StatelessWidget {
-  final String label;
-  const _SectionLabel(this.label);
+class _PortGroup extends StatelessWidget {
+  const _PortGroup(this.text);
+
+  final String text;
 
   @override
-  Widget build(BuildContext context) {
-    return Text(
-      label.toUpperCase(),
-      style: TextStyle(
-        fontSize: 10.5,
-        fontWeight: FontWeight.w700,
-        letterSpacing: 0.6,
-        color: AppColors.textFaint,
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 9),
+    child: Text(
+      text,
+      style: const TextStyle(fontSize: 13.5, fontWeight: mediumWeight),
+    ),
+  );
 }

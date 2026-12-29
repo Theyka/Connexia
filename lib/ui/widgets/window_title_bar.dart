@@ -1,21 +1,24 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:window_manager/window_manager.dart';
 
-import '../../core/host_protocol.dart';
 import '../../core/remote/remote_session.dart';
 import '../../core/ssh/session_manager.dart';
 import '../state/nav.dart';
 import '../state/providers.dart';
-import '../screens/hosts_screen.dart' show osIcon;
 import '../theme/app_colors.dart';
 import '../utils/context_menu.dart';
-import 'new_output_dot.dart';
+import 'command_palette.dart';
+import 'kit.dart';
+import 'line_icon.dart';
+import 'window_icon.dart';
+import 'session_tab.dart';
 
+/// The top of the window: the open sessions, search and the window buttons.
 class WindowTitleBar extends ConsumerStatefulWidget {
   const WindowTitleBar({super.key});
 
@@ -32,7 +35,7 @@ class _WindowTitleBarState extends ConsumerState<WindowTitleBar>
   bool _maximized = false;
   Timer? _saveTimer;
 
-  static const double _barHeight = 40;
+  static const double _barHeight = 56;
 
   int? _dropIndex;
   double _dropGlobalX = 0;
@@ -56,15 +59,15 @@ class _WindowTitleBarState extends ConsumerState<WindowTitleBar>
   @override
   void initState() {
     super.initState();
-    windowManager.addListener(this);
+    if (isDesktop) windowManager.addListener(this);
     _stripScroll.addListener(_measureStrip);
-    _refreshMaximized();
+    if (isDesktop) _refreshMaximized();
   }
 
   @override
   void dispose() {
     _saveTimer?.cancel();
-    windowManager.removeListener(this);
+    if (isDesktop) windowManager.removeListener(this);
     _stripScroll.dispose();
     super.dispose();
   }
@@ -297,11 +300,9 @@ class _WindowTitleBarState extends ConsumerState<WindowTitleBar>
         if (!wsIds.contains(s.id)) s,
     ];
 
-    final liveSessions = sessions.where((s) => !s.isClosed).toList();
-    final wsLiveCount = wsIds
-        .where((id) => liveSessions.any((s) => s.id == id))
-        .length;
-    final showWorkspaceTab = wsLiveCount >= 1;
+    final showWorkspaceTab = sessions.any(
+      (s) => !s.isClosed && wsIds.contains(s.id),
+    );
     showWorkspaceTabRef = showWorkspaceTab;
 
     _reconcileTabOrder(visible, remoteSessions);
@@ -311,208 +312,200 @@ class _WindowTitleBarState extends ConsumerState<WindowTitleBar>
     final remotesById = {
       for (final session in remoteSessions) 'r:${session.id}': session,
     };
-    final stripEntries = <Object>[
-      for (final key in _tabOrder)
-        if (terminalsById[key] != null)
-          terminalsById[key]!
-        else if (remotesById[key] != null)
-          remotesById[key]!,
-    ];
 
-    final workspaceTab = _WorkspaceTab(
-      open: wsOpen,
-      onTap: () {
-        ref.read(workspaceOpenProvider.notifier).state = true;
-        ref.read(appSectionProvider.notifier).state = AppSection.terminals;
-      },
-    );
+    Widget tab(String key) {
+      final remote = remotesById[key];
+      if (remote != null) {
+        return _DraggableTab(
+          key: _remoteTabKey(remote.id),
+          id: remote.id,
+          child: RemoteTab(
+            session: remote,
+            selected:
+                section == AppSection.remotes &&
+                remoteManager.activeId == remote.id,
+            onTap: () => _selectRemote(remoteManager, remote.id),
+            onClose: () => remoteManager.close(remote.id),
+            onReconnect: () => remoteManager.reconnect(remote.id),
+            onDuplicate: () => remoteManager.duplicate(remote.id),
+            onRename: (title) => remoteManager.rename(remote.id, title),
+          ),
+        );
+      }
+      final session = terminalsById[key]!;
+      return _DraggableTab(
+        key: _tabKey(session.id),
+        id: session.id,
+        child: SessionTab(
+          session: session,
+          selected: inTerminals && !wsOpen && session.id == activeId,
+          onTap: () => _selectSession(manager, session.id),
+          onClose: () => manager.closeSession(session),
+          onReconnect: () => manager.reconnect(session),
+          onDuplicate: () => manager.duplicateSession(session),
+          onRename: (label) => manager.renameSession(session, label),
+        ),
+      );
+    }
 
-    return Container(
+    final tabCount = _tabOrder.length + (showWorkspaceTab ? 1 : 0);
+    final width = MediaQuery.sizeOf(context).width;
+
+    return SizedBox(
       height: _barHeight,
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        border: Border(bottom: BorderSide(color: AppColors.border)),
-      ),
-      child: Row(
-        children: [
-          if (Platform.isMacOS)
-            const _DragRegion(child: SizedBox(width: 80))
-          else
-            const _DragRegion(child: SizedBox(width: 8)),
-          Expanded(
-            child: Row(
-              children: [
-                _TitleBarLabelButton(
-                  icon: Icons.home_outlined,
-                  label: 'Home',
-                  selected: section == AppSection.hosts,
-                  onTap: () => ref.read(appSectionProvider.notifier).state =
-                      AppSection.hosts,
-                ),
-                _TitleBarLabelButton(
-                  icon: Icons.swap_horiz,
-                  label: 'SFTP',
-                  selected: section == AppSection.sftp,
-                  onTap: () => _openSftp(),
-                ),
-                if (visible.isEmpty && remoteSessions.isEmpty) ...[
-                  if (showWorkspaceTab) ...[const _TabDivider(), workspaceTab],
-                  const Expanded(child: _DragRegion(child: SizedBox.expand())),
-                ] else ...[
-                  const _TabDivider(),
-                  Expanded(
-                    child: DragTarget<String>(
-                      onWillAcceptWithDetails: (_) => true,
-                      onMove: (details) => _updateDropIndex(details.offset),
-                      onAcceptWithDetails: (details) =>
-                          _commitStripDrop(details.data),
-                      onLeave: (_) {
-                        if (_dropIndex != null) {
-                          setState(() {
-                            _dropIndex = null;
-                            _dropGlobalX = 0;
-                          });
-                        }
-                      },
-                      builder: (context, candidateData, rejectedData) {
-                        final showIndicator =
-                            _dropIndex != null && candidateData.isNotEmpty;
-                        return Stack(
-                          key: _stripKey,
-                          children: [
-                            ListView.builder(
+      child: Padding(
+        padding: EdgeInsets.only(
+          left: isPhone(context) ? 0 : 4,
+          right: isDesktop && !Platform.isMacOS ? 8 : 12,
+        ),
+        child: Row(
+          children: [
+            // Without the sidebar the buttons of a Mac window are drawn here.
+            if (Platform.isMacOS && isPhone(context))
+              const WindowDragRegion(child: SizedBox(width: 76)),
+            Expanded(
+              child: DragTarget<String>(
+                onWillAcceptWithDetails: (_) => true,
+                onMove: (details) => _updateDropIndex(details.offset),
+                onAcceptWithDetails: (details) =>
+                    _commitStripDrop(details.data),
+                onLeave: (_) {
+                  if (_dropIndex != null) {
+                    setState(() {
+                      _dropIndex = null;
+                      _dropGlobalX = 0;
+                    });
+                  }
+                },
+                builder: (context, candidateData, rejectedData) {
+                  final showIndicator =
+                      _dropIndex != null && candidateData.isNotEmpty;
+                  return Stack(
+                    key: _stripKey,
+                    children: [
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        height: TabView.height,
+                        child: ScrollConfiguration(
+                          behavior: ScrollConfiguration.of(
+                            context,
+                          ).copyWith(scrollbars: false),
+                          child: Listener(
+                            onPointerSignal: _scrollStrip,
+                            child: ListView.separated(
                               controller: _stripScroll,
                               scrollDirection: Axis.horizontal,
-                              itemCount:
-                                  stripEntries.length +
-                                  (showWorkspaceTab ? 1 : 0),
-                              itemBuilder: (context, index) {
-                                if (index >= stripEntries.length) {
-                                  return Row(
-                                    key: _workspaceTabKey,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const _TabDivider(),
-                                      workspaceTab,
-                                    ],
-                                  );
-                                }
-                                final entry = stripEntries[index];
-                                if (entry is RemoteSession) {
-                                  return _RemoteTab(
-                                    key: _remoteTabKey(entry.id),
-                                    session: entry,
-                                    barHeight: _barHeight,
-                                    selected:
-                                        section == AppSection.remotes &&
-                                        remoteManager.activeId == entry.id,
-                                    onTap: () =>
-                                        _selectRemote(remoteManager, entry.id),
-                                    onClose: () =>
-                                        remoteManager.close(entry.id),
-                                    onReconnect: () =>
-                                        remoteManager.reconnect(entry.id),
-                                    onDuplicate: () =>
-                                        remoteManager.duplicate(entry.id),
-                                    onRename: (title) =>
-                                        remoteManager.rename(entry.id, title),
-                                  );
-                                }
-                                final session = entry as TerminalSession;
-                                final selected =
-                                    inTerminals && session.id == activeId;
-                                return _DraggableTab(
-                                  key: _tabKey(session.id),
-                                  session: session,
-                                  barHeight: _barHeight,
-                                  selected: selected,
-                                  onTap: () =>
-                                      _selectSession(manager, session.id),
-                                  onClose: () => manager.closeSession(session),
-                                  onReconnect: () => manager.reconnect(session),
-                                  onDuplicate: () =>
-                                      manager.duplicateSession(session),
-                                  onRename: (label) =>
-                                      manager.renameSession(session, label),
-                                );
-                              },
-                            ),
-                            if (showIndicator)
-                              Positioned(
-                                left: _indicatorLeft(context),
-                                top: 6,
-                                bottom: 6,
-                                width: 2,
-                                child: IgnorePointer(
-                                  child: Container(
-                                    decoration: BoxDecoration(
-                                      color: AppColors.accent,
-                                      borderRadius: BorderRadius.circular(1),
+                              padding: const EdgeInsets.only(left: 14),
+                              itemCount: tabCount,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(width: 2),
+                              itemBuilder: (context, index) =>
+                                  index < _tabOrder.length
+                                  ? tab(_tabOrder[index])
+                                  : _WorkspaceTab(
+                                      key: _workspaceTabKey,
+                                      open: wsOpen && inTerminals,
+                                      onTap: _openWorkspace,
                                     ),
-                                  ),
-                                ),
-                              ),
-
-                            Positioned.fill(
-                              child: Row(
-                                children: [
-                                  SizedBox(width: _lastTabRight),
-                                  const Expanded(
-                                    child: _DragRegion(
-                                      child: SizedBox.expand(),
-                                    ),
-                                  ),
-                                ],
-                              ),
                             ),
-                          ],
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ],
+                          ),
+                        ),
+                      ),
+                      if (showIndicator)
+                        Positioned(
+                          left: _indicatorLeft(context) - 1,
+                          bottom: 8,
+                          height: 28,
+                          width: 2,
+                          child: IgnorePointer(
+                            child: ColoredBox(color: AppColors.hi),
+                          ),
+                        ),
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        top: 0,
+                        height: _barHeight - TabView.height,
+                        child: const WindowDragRegion(child: SizedBox.expand()),
+                      ),
+                      Positioned(
+                        left: _lastTabRight,
+                        right: 0,
+                        top: 0,
+                        bottom: 0,
+                        child: const WindowDragRegion(child: SizedBox.expand()),
+                      ),
+                    ],
+                  );
+                },
+              ),
             ),
-          ),
-          _SidebarToggleButton(),
-
-          if (!Platform.isMacOS) ...[
-            _TitleBarButton(
-              icon: Icons.remove,
-              tooltip: 'Minimize',
-              onTap: () => windowManager.minimize(),
-            ),
-            _TitleBarButton(
-              icon: _maximized ? Icons.filter_none : Icons.crop_square,
-              tooltip: _maximized ? 'Restore' : 'Maximize',
-              onTap: () => _toggleMaximize(),
-            ),
-            _TitleBarButton(
-              icon: Icons.close,
-              tooltip: 'Close',
-              closeButton: true,
-              onTap: () => windowManager.close(),
-            ),
+            const SizedBox(width: 8),
+            const _SnippetsToggle(),
+            _FindButton(wide: width >= 1100),
+            if (isDesktop && !Platform.isMacOS) ...[
+              const SizedBox(width: 8),
+              HoverButton(
+                width: 36,
+                icon: (color) => WindowIcon(WindowShape.minimize, color: color),
+                tooltip: 'Minimize',
+                onTap: () => windowManager.minimize(),
+              ),
+              HoverButton(
+                width: 36,
+                icon: (color) => WindowIcon(
+                  _maximized ? WindowShape.restore : WindowShape.maximize,
+                  color: color,
+                ),
+                tooltip: _maximized ? 'Restore' : 'Maximize',
+                onTap: () => _toggleMaximize(),
+              ),
+              HoverButton(
+                width: 36,
+                icon: (color) => WindowIcon(WindowShape.close, color: color),
+                tooltip: 'Close',
+                onTap: () => windowManager.close(),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
+  }
+
+  /// The mouse wheel moves the tabs sideways.
+  void _scrollStrip(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || !_stripScroll.hasClients) return;
+    final position = _stripScroll.position;
+    if (position.maxScrollExtent <= 0) return;
+    _stripScroll.jumpTo(
+      (position.pixels + event.scrollDelta.dy).clamp(
+        0.0,
+        position.maxScrollExtent,
+      ),
+    );
+  }
+
+  void _openWorkspace() {
+    ref.read(workspaceOpenProvider.notifier).state = true;
+    ref.read(appSectionProvider.notifier).state = AppSection.terminals;
+    ref.read(liveSessionViewProvider.notifier).state = true;
   }
 
   void _selectSession(SessionManager manager, String id) {
     manager.activeSessionId = id;
     ref.read(workspaceOpenProvider.notifier).state = false;
     ref.read(appSectionProvider.notifier).state = AppSection.terminals;
+    ref.read(liveSessionViewProvider.notifier).state = true;
   }
 
   void _selectRemote(RemoteSessionManager manager, String id) {
     manager.setActive(id);
     ref.read(workspaceOpenProvider.notifier).state = false;
     ref.read(appSectionProvider.notifier).state = AppSection.remotes;
-  }
-
-  void _openSftp() {
-    ref.read(appSectionProvider.notifier).state = AppSection.sftp;
+    ref.read(liveSessionViewProvider.notifier).state = true;
   }
 
   Future<void> _toggleMaximize() async {
@@ -524,17 +517,19 @@ class _WindowTitleBarState extends ConsumerState<WindowTitleBar>
   }
 }
 
-class _DragRegion extends StatelessWidget {
+/// Moves the window. Does nothing on a phone.
+class WindowDragRegion extends StatelessWidget {
   final Widget child;
 
-  const _DragRegion({required this.child});
+  const WindowDragRegion({super.key, required this.child});
 
   @override
   Widget build(BuildContext context) {
+    if (!isDesktop) return IgnorePointer(child: child);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onPanStart: (_) => windowManager.startDragging(),
-      child: MouseRegion(cursor: SystemMouseCursors.move, child: child),
+      child: child,
     );
   }
 }
@@ -643,626 +638,113 @@ class _ResizeHandle extends StatelessWidget {
 }
 
 class _DraggableTab extends StatelessWidget {
-  final TerminalSession session;
-  final double barHeight;
-  final bool selected;
-  final VoidCallback onTap;
-  final VoidCallback onClose;
-  final VoidCallback onReconnect;
-  final VoidCallback onDuplicate;
-  final ValueChanged<String> onRename;
+  const _DraggableTab({super.key, required this.id, required this.child});
 
-  const _DraggableTab({
-    super.key,
-    required this.session,
-    required this.barHeight,
-    required this.selected,
-    required this.onTap,
-    required this.onClose,
-    required this.onReconnect,
-    required this.onDuplicate,
-    required this.onRename,
-  });
+  final String id;
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
     return Draggable<String>(
-      data: session.id,
+      data: id,
       feedback: Material(
         color: Colors.transparent,
-        child: Container(
-          height: barHeight,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: DecoratedBox(
           decoration: BoxDecoration(
-            color: AppColors.surface,
-            border: Border(
-              bottom: BorderSide(
-                color: sessionStatusColor(session.status),
-                width: 2,
-              ),
-            ),
+            color: AppColors.card,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
+            boxShadow: AppColors.popShadow,
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                session.os != null ? osIcon(session.os) : Icons.close,
-                size: 13,
-                color: AppColors.textSecondary,
-              ),
-              const SizedBox(width: 6),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 150),
-                child: Text(
-                  session.label,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, color: AppColors.textPrimary),
-                ),
-              ),
-            ],
-          ),
+          child: child,
         ),
       ),
-      childWhenDragging: Opacity(
-        opacity: 0.3,
-        child: SessionTab(
-          session: session,
-          selected: selected,
-          onTap: onTap,
-          onClose: onClose,
-          onReconnect: onReconnect,
-          onDuplicate: onDuplicate,
-          onRename: onRename,
-        ),
-      ),
-      child: SessionTab(
-        session: session,
-        selected: selected,
-        onTap: onTap,
-        onClose: onClose,
-        onReconnect: onReconnect,
-        onDuplicate: onDuplicate,
-        onRename: onRename,
+      childWhenDragging: Opacity(opacity: 0.3, child: child),
+      child: child,
+    );
+  }
+}
+
+/// Opens the snippets next to a session.
+class _SnippetsToggle extends ConsumerWidget {
+  const _SnippetsToggle();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final section = ref.watch(appSectionProvider);
+    // The toolbar of a remote desktop has its own button.
+    if (section != AppSection.terminals) {
+      return const SizedBox.shrink();
+    }
+    final open = ref.watch(terminalSnippetsOpenProvider);
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: LineButton(
+        shape: LineShape.code,
+        selected: open,
+        tooltip: open ? 'Hide snippets' : 'Show snippets',
+        onTap: () =>
+            ref.read(terminalSnippetsOpenProvider.notifier).state = !open,
       ),
     );
   }
 }
 
-class SessionTab extends ConsumerStatefulWidget {
-  final TerminalSession session;
-  final bool selected;
+class _FindButton extends ConsumerStatefulWidget {
+  const _FindButton({required this.wide});
 
-  final bool bordered;
-  final VoidCallback onTap;
-  final VoidCallback onClose;
-  final VoidCallback onReconnect;
-  final VoidCallback onDuplicate;
-  final ValueChanged<String> onRename;
-
-  const SessionTab({
-    super.key,
-    required this.session,
-    required this.selected,
-    this.bordered = false,
-    required this.onTap,
-    required this.onClose,
-    required this.onReconnect,
-    required this.onDuplicate,
-    required this.onRename,
-  });
+  final bool wide;
 
   @override
-  ConsumerState<SessionTab> createState() => SessionTabState();
+  ConsumerState<_FindButton> createState() => _FindButtonState();
 }
 
-class SessionTabState extends ConsumerState<SessionTab> {
-  final _controller = TextEditingController();
-  final _focusNode = FocusNode();
-  bool _editing = false;
-  DateTime? _lastLabelTap;
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    _focusNode.dispose();
-    super.dispose();
-  }
-
-  void _handleLabelTap() {
-    final now = DateTime.now();
-    final previous = _lastLabelTap;
-    if (previous != null &&
-        now.difference(previous) < const Duration(milliseconds: 320)) {
-      _lastLabelTap = null;
-      _startRename();
-      return;
-    }
-    _lastLabelTap = now;
-    widget.onTap();
-  }
-
-  void _startRename() {
-    _controller.text = widget.session.label;
-    setState(() => _editing = true);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _focusNode.requestFocus();
-      _controller.selection = TextSelection(
-        baseOffset: 0,
-        extentOffset: _controller.text.length,
-      );
-    });
-  }
-
-  void _commit() {
-    if (!_editing) return;
-    widget.onRename(_controller.text);
-    setState(() => _editing = false);
-  }
-
-  void _cancel() {
-    if (!_editing) return;
-    setState(() => _editing = false);
-  }
+class _FindButtonState extends ConsumerState<_FindButton> {
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
     return InkWell(
-      onTap: _editing ? null : widget.onTap,
-      onSecondaryTapDown: _editing
-          ? null
-          : (details) => _showContextMenu(context, details.globalPosition),
+      onTap: () => showCommandPalette(ref),
+      onHover: (value) => setState(() => _hovered = value),
+      hoverColor: Colors.transparent,
+      customBorder: const StadiumBorder(),
       child: Container(
-        height: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        decoration: BoxDecoration(
-          color: widget.selected ? AppColors.surfaceAlt : Colors.transparent,
-          border: widget.bordered
-              ? Border(
-                  top: BorderSide(color: AppColors.border),
-                  left: BorderSide(color: AppColors.border),
-                  right: BorderSide(color: AppColors.border),
-                  bottom: BorderSide(
-                    color: sessionStatusColor(widget.session.status),
-                    width: 2,
-                  ),
-                )
-              : Border(
-                  bottom: BorderSide(
-                    color: sessionStatusColor(widget.session.status),
-                    width: 2,
-                  ),
-                ),
+        width: widget.wide ? 270 : 190,
+        height: 36,
+        padding: const EdgeInsets.only(left: 13, right: 8),
+        decoration: ShapeDecoration(
+          color: _hovered ? AppColors.card : AppColors.glass,
+          shape: const StadiumBorder(),
         ),
-        child: TapRegion(
-          onTapOutside: (_) => _commit(),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _TabCloseButton(onTap: widget.onClose, os: widget.session.os),
-              const SizedBox(width: 6),
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: _editing ? null : _handleLabelTap,
-                child: Stack(
-                  alignment: Alignment.centerLeft,
-                  clipBehavior: Clip.hardEdge,
-                  children: [
-                    Opacity(
-                      opacity: _editing ? 0 : 1,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 150),
-                        child: Text(
-                          widget.session.label,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            height: 1.0,
-                            color: widget.selected
-                                ? AppColors.textPrimary
-                                : AppColors.textSecondary,
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (_editing) Positioned.fill(child: _buildEditor()),
-                  ],
-                ),
-              ),
-
-              if (widget.session.hasUnseenOutput && !widget.selected) ...[
-                const SizedBox(width: 7),
-                const NewOutputDot(),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildEditor() {
-    return Focus(
-      onKeyEvent: (node, event) {
-        if (event is! KeyDownEvent) return KeyEventResult.ignored;
-        if (event.logicalKey == LogicalKeyboardKey.escape) {
-          _cancel();
-          return KeyEventResult.handled;
-        }
-        if (event.logicalKey == LogicalKeyboardKey.enter) {
-          _commit();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: EditableText(
-        controller: _controller,
-        focusNode: _focusNode,
-        style: TextStyle(
-          fontSize: 12,
-          height: 1.0,
-          color: widget.selected
-              ? AppColors.textPrimary
-              : AppColors.textSecondary,
-        ),
-        cursorColor: AppColors.accent,
-        backgroundCursorColor: AppColors.textFaint,
-        selectionColor: AppColors.accent.withValues(alpha: 0.25),
-        maxLines: 1,
-        onSubmitted: (_) => _commit(),
-      ),
-    );
-  }
-
-  Future<void> _showContextMenu(BuildContext context, Offset position) async {
-    final wsIds = ref.read(workspaceSessionIdsProvider);
-    final inWorkspace = wsIds.contains(widget.session.id);
-    final action = await showContextMenuAt<String>(
-      context: context,
-      globalPosition: position,
-      items: _tabMenuItems(inWorkspace: inWorkspace),
-    );
-    if (!mounted) return;
-    switch (action) {
-      case 'reconnect':
-        widget.onReconnect();
-        break;
-      case 'duplicate':
-        widget.onDuplicate();
-        break;
-      case 'rename':
-        _startRename();
-        break;
-      case 'workspace':
-        final current = ref.read(workspaceSessionIdsProvider);
-        if (inWorkspace) {
-          ref.read(workspaceSessionIdsProvider.notifier).state = current
-              .where((id) => id != widget.session.id)
-              .toList();
-          if (current.length <= 1) {
-            ref.read(workspaceOpenProvider.notifier).state = false;
-          }
-        } else {
-          ref.read(workspaceSessionIdsProvider.notifier).state = [
-            ...current,
-            widget.session.id,
-          ];
-          ref.read(workspaceOpenProvider.notifier).state = true;
-        }
-        break;
-      case 'close':
-        widget.onClose();
-        break;
-    }
-  }
-}
-
-/// The context menu shared by terminal and remote desktop tabs.
-///
-/// [inWorkspace] is `null` for sessions that cannot be tiled: the workspace
-/// only holds terminals, so the entry is shown disabled for remote desktops.
-List<PopupMenuEntry<String>> _tabMenuItems({required bool? inWorkspace}) {
-  PopupMenuItem<String> item(
-    String value,
-    IconData icon,
-    String label, {
-    bool enabled = true,
-    Color? color,
-  }) => PopupMenuItem(
-    value: value,
-    enabled: enabled,
-    child: Row(
-      children: [
-        Icon(
-          icon,
-          size: 15,
-          color: enabled ? color ?? AppColors.accent : AppColors.textFaint,
-        ),
-        const SizedBox(width: 12),
-        Text(label),
-      ],
-    ),
-  );
-
-  return [
-    item('reconnect', Icons.refresh, 'Reconnect'),
-    item('duplicate', Icons.content_copy_outlined, 'Duplicate'),
-    item('rename', Icons.drive_file_rename_outline, 'Rename'),
-    if (inWorkspace == true)
-      item('workspace', Icons.dashboard_customize, 'Remove from workspace')
-    else
-      item(
-        'workspace',
-        Icons.dashboard_outlined,
-        'Tile in workspace',
-        enabled: inWorkspace != null,
-      ),
-    item('close', Icons.close, 'Close', color: AppColors.danger),
-  ];
-}
-
-Color sessionStatusColor(SessionStatus status) {
-  switch (status) {
-    case SessionStatus.connecting:
-    case SessionStatus.verifyingHostKey:
-      return AppColors.warning;
-    case SessionStatus.connected:
-      return AppColors.success;
-    case SessionStatus.error:
-    case SessionStatus.disconnected:
-      return AppColors.danger;
-  }
-}
-
-class _SidebarToggleButton extends ConsumerWidget {
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final section = ref.watch(appSectionProvider);
-    if (section != AppSection.terminals && section != AppSection.remotes) {
-      return const SizedBox.shrink();
-    }
-    final open = ref.watch(terminalSnippetsOpenProvider);
-    return _TitleBarButton(
-      icon: open ? Icons.menu_open : Icons.menu,
-      iconSize: 17,
-      tooltip: open ? 'Hide snippets panel' : 'Show snippets panel',
-      onTap: () {
-        ref.read(terminalSnippetsOpenProvider.notifier).state = !open;
-      },
-    );
-  }
-}
-
-class _RemoteTab extends StatefulWidget {
-  const _RemoteTab({
-    super.key,
-    required this.session,
-    required this.barHeight,
-    required this.selected,
-    required this.onTap,
-    required this.onClose,
-    required this.onReconnect,
-    required this.onDuplicate,
-    required this.onRename,
-  });
-
-  final RemoteSession session;
-  final double barHeight;
-  final bool selected;
-  final VoidCallback onTap;
-  final VoidCallback onClose;
-  final VoidCallback onReconnect;
-  final VoidCallback onDuplicate;
-  final ValueChanged<String> onRename;
-
-  @override
-  State<_RemoteTab> createState() => _RemoteTabState();
-}
-
-class _RemoteTabState extends State<_RemoteTab> {
-  final _controller = TextEditingController();
-  final _focusNode = FocusNode();
-  bool _editing = false;
-  DateTime? _lastLabelTap;
-
-  RemoteSession get session => widget.session;
-
-  Color get _statusColor => switch (session.status) {
-    RemoteStatus.connected => AppColors.accent,
-    RemoteStatus.connecting => AppColors.warning,
-    RemoteStatus.error => AppColors.danger,
-    RemoteStatus.disconnected => AppColors.textFaint,
-  };
-
-  IconData get _icon => switch (session.protocol) {
-    HostProtocol.vnc => Icons.screen_share_outlined,
-    _ => Icons.desktop_windows_outlined,
-  };
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    _focusNode.dispose();
-    super.dispose();
-  }
-
-  void _handleLabelTap() {
-    final now = DateTime.now();
-    final previous = _lastLabelTap;
-    if (previous != null &&
-        now.difference(previous) < const Duration(milliseconds: 320)) {
-      _lastLabelTap = null;
-      _startRename();
-      return;
-    }
-    _lastLabelTap = now;
-    widget.onTap();
-  }
-
-  void _startRename() {
-    _controller.text = session.title;
-    setState(() => _editing = true);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _focusNode.requestFocus();
-      _controller.selection = TextSelection(
-        baseOffset: 0,
-        extentOffset: _controller.text.length,
-      );
-    });
-  }
-
-  void _commit() {
-    if (!_editing) return;
-    widget.onRename(_controller.text);
-    setState(() => _editing = false);
-  }
-
-  void _cancel() {
-    if (!_editing) return;
-    setState(() => _editing = false);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: session,
-      builder: (context, _) => Draggable<String>(
-        data: session.id,
-        feedback: Material(
-          color: Colors.transparent,
-          child: _visual(context, interactive: false),
-        ),
-        childWhenDragging: Opacity(
-          opacity: 0.3,
-          child: _visual(context, interactive: false),
-        ),
-        child: _visual(context, interactive: true),
-      ),
-    );
-  }
-
-  Widget _visual(BuildContext context, {required bool interactive}) {
-    final error = session.error;
-    final tooltip = error != null && error.isNotEmpty
-        ? '${session.title}\n$error'
-        : session.title;
-    final labelColor = widget.selected
-        ? AppColors.textPrimary
-        : AppColors.textSecondary;
-    final content = Container(
-      height: widget.barHeight,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        color: widget.selected ? AppColors.surfaceAlt : Colors.transparent,
-        border: Border(bottom: BorderSide(color: _statusColor, width: 2)),
-      ),
-      child: TapRegion(
-        onTapOutside: (_) => _commit(),
         child: Row(
-          mainAxisSize: MainAxisSize.min,
           children: [
-            _TabCloseButton(onTap: widget.onClose, icon: _icon),
-            const SizedBox(width: 6),
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: _editing ? null : _handleLabelTap,
-              child: Stack(
-                alignment: Alignment.centerLeft,
-                clipBehavior: Clip.hardEdge,
-                children: [
-                  Opacity(
-                    opacity: _editing ? 0 : 1,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 150),
-                      child: Text(
-                        session.title,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          height: 1.0,
-                          color: labelColor,
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (_editing) Positioned.fill(child: _buildEditor(labelColor)),
-                ],
+            LineIcon(LineShape.search, color: AppColors.textSecondary),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                'Search or connect',
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  color: AppColors.textSecondary,
+                ),
               ),
             ),
+            if (widget.wide) KeyHint(Platform.isMacOS ? '⌘ K' : 'Ctrl K'),
           ],
         ),
       ),
     );
-    if (!interactive) return content;
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: _editing ? null : widget.onTap,
-        onSecondaryTapDown: _editing
-            ? null
-            : (details) => _showContextMenu(context, details.globalPosition),
-        child: content,
-      ),
-    );
-  }
-
-  Widget _buildEditor(Color labelColor) {
-    return Focus(
-      onKeyEvent: (node, event) {
-        if (event is! KeyDownEvent) return KeyEventResult.ignored;
-        if (event.logicalKey == LogicalKeyboardKey.escape) {
-          _cancel();
-          return KeyEventResult.handled;
-        }
-        if (event.logicalKey == LogicalKeyboardKey.enter) {
-          _commit();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: EditableText(
-        controller: _controller,
-        focusNode: _focusNode,
-        style: TextStyle(fontSize: 12, height: 1.0, color: labelColor),
-        cursorColor: AppColors.accent,
-        backgroundCursorColor: AppColors.textFaint,
-        selectionColor: AppColors.accent.withValues(alpha: 0.25),
-        maxLines: 1,
-        onSubmitted: (_) => _commit(),
-      ),
-    );
-  }
-
-  Future<void> _showContextMenu(BuildContext context, Offset position) async {
-    final action = await showContextMenuAt<String>(
-      context: context,
-      globalPosition: position,
-      items: _tabMenuItems(inWorkspace: null),
-    );
-    if (!mounted) return;
-    switch (action) {
-      case 'reconnect':
-        widget.onReconnect();
-        break;
-      case 'duplicate':
-        widget.onDuplicate();
-        break;
-      case 'rename':
-        _startRename();
-        break;
-      case 'close':
-        widget.onClose();
-        break;
-    }
   }
 }
 
+/// Several terminals next to each other.
 class _WorkspaceTab extends ConsumerWidget {
   final bool open;
   final VoidCallback onTap;
 
-  const _WorkspaceTab({required this.open, required this.onTap});
+  const _WorkspaceTab({super.key, required this.open, required this.onTap});
 
   Future<void> _showMenu(
     BuildContext context,
@@ -1270,50 +752,30 @@ class _WorkspaceTab extends ConsumerWidget {
     Offset position,
   ) async {
     final columns = ref.read(workspaceColumnsProvider);
-    final action = await showContextMenuAt<String>(
+    final action = await showContextMenuAt<int>(
       context: context,
       globalPosition: position,
       items: [
         for (final n in const [1, 2, 3, 4])
-          PopupMenuItem(
-            value: 'cols:$n',
-            child: Row(
-              children: [
-                Icon(
-                  n == columns
-                      ? Icons.radio_button_checked
-                      : Icons.radio_button_unchecked,
-                  size: 15,
-                  color: n == columns
-                      ? AppColors.accent
-                      : AppColors.textSecondary,
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  '$n column${n == 1 ? '' : 's'}',
-                  style: const TextStyle(fontSize: 13),
-                ),
-              ],
-            ),
+          AppMenuItem(
+            value: n,
+            label: plural(n, 'column'),
+            icon: n == columns
+                ? Icons.radio_button_checked
+                : Icons.radio_button_unchecked,
           ),
         const PopupMenuDivider(),
-        PopupMenuItem(
-          value: 'exit',
-          child: Row(
-            children: [
-              Icon(Icons.close_fullscreen, size: 15, color: AppColors.accent),
-              const SizedBox(width: 12),
-              const Text('Exit workspace', style: TextStyle(fontSize: 13)),
-            ],
-          ),
+        const AppMenuItem(
+          value: 0,
+          icon: Icons.close_fullscreen,
+          label: 'Close split view',
         ),
       ],
     );
     if (action == null || !context.mounted) return;
-    if (action.startsWith('cols:')) {
-      final n = int.parse(action.substring(5));
-      ref.read(workspaceColumnsProvider.notifier).state = n;
-    } else if (action == 'exit') {
+    if (action > 0) {
+      ref.read(workspaceColumnsProvider.notifier).state = action;
+    } else {
       ref.read(workspaceSessionIdsProvider.notifier).state = const [];
       ref.read(workspaceOpenProvider.notifier).state = false;
     }
@@ -1324,208 +786,39 @@ class _WorkspaceTab extends ConsumerWidget {
     final count = ref.watch(
       workspaceSessionIdsProvider.select((ids) => ids.length),
     );
+    final color = open ? AppColors.textPrimary : AppColors.textSecondary;
     return InkWell(
       onTap: onTap,
       onSecondaryTapDown: (details) =>
           _showMenu(context, ref, details.globalPosition),
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: Container(
-          height: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-            color: open ? AppColors.surfaceAlt : Colors.transparent,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.grid_view_outlined,
-                size: 14,
-                color: open ? AppColors.textPrimary : AppColors.textSecondary,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                'Workspace${count > 0 ? ' · $count' : ''}',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: open ? AppColors.textPrimary : AppColors.textSecondary,
-                ),
-              ),
-            ],
-          ),
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(13, 0, 5, 0),
+        decoration: BoxDecoration(
+          color: open ? AppColors.active : null,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
         ),
-      ),
-    );
-  }
-}
-
-class _TitleBarLabelButton extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final VoidCallback? onTap;
-  final bool selected;
-
-  const _TitleBarLabelButton({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.selected = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final enabled = onTap != null;
-    final color = selected
-        ? AppColors.textPrimary
-        : enabled
-        ? AppColors.textSecondary
-        : AppColors.textFaint;
-    return InkWell(
-      onTap: onTap,
-      child: MouseRegion(
-        cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
-        child: Container(
-          height: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-            color: selected ? AppColors.surfaceAlt : Colors.transparent,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 14, color: color),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: color,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _TabDivider extends StatelessWidget {
-  const _TabDivider();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 1,
-      height: 18,
-      margin: const EdgeInsets.symmetric(horizontal: 6),
-      color: AppColors.border,
-    );
-  }
-}
-
-class _TitleBarButton extends StatefulWidget {
-  final IconData icon;
-  final double iconSize;
-  final String tooltip;
-  final bool closeButton;
-  final VoidCallback onTap;
-
-  const _TitleBarButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-    this.iconSize = 14,
-    this.closeButton = false,
-  });
-
-  @override
-  State<_TitleBarButton> createState() => _TitleBarButtonState();
-}
-
-class _TitleBarButtonState extends State<_TitleBarButton> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final Widget glyph = Icon(
-      widget.icon,
-      size: widget.iconSize,
-      color: widget.closeButton && _hovered
-          ? Colors.white
-          : AppColors.textSecondary,
-    );
-    return Tooltip(
-      message: widget.tooltip,
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: InkWell(
-          onTap: widget.onTap,
-          child: Container(
-            width: 44,
-            height: double.infinity,
-            color: _hovered
-                ? widget.closeButton
-                      ? const Color(0xFFE81123)
-                      : AppColors.surfaceAlt
-                : Colors.transparent,
-            child: Center(child: glyph),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _TabCloseButton extends StatefulWidget {
-  final VoidCallback onTap;
-
-  final String? os;
-
-  /// Icon shown while the button is not hovered. Takes precedence over [os].
-  final IconData? icon;
-
-  const _TabCloseButton({required this.onTap, this.os, this.icon});
-
-  @override
-  State<_TabCloseButton> createState() => _TabCloseButtonState();
-}
-
-class _TabCloseButtonState extends State<_TabCloseButton> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final restIcon =
-        widget.icon ?? (widget.os != null ? osIcon(widget.os) : Icons.close);
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      cursor: SystemMouseCursors.click,
-      child: Tooltip(
-        message: 'Close session',
-        child: InkWell(
-          onTap: widget.onTap,
-          borderRadius: BorderRadius.circular(4),
-          child: Container(
-            padding: const EdgeInsets.all(2),
-            decoration: BoxDecoration(
-              color: _hovered ? AppColors.cardHover : Colors.transparent,
-              borderRadius: BorderRadius.circular(4),
-              border: Border.all(
-                color: _hovered ? AppColors.borderStrong : Colors.transparent,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.grid_view_outlined, size: 15, color: color),
+            const SizedBox(width: 9),
+            Text(
+              'Split view · $count',
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w500,
+                color: color,
               ),
             ),
-            child: Icon(
-              _hovered ? Icons.close : restIcon,
-              size: 13,
-              color: _hovered ? AppColors.danger : AppColors.textSecondary,
+            const SizedBox(width: 4),
+            MoreButton(
+              icon: Icons.expand_more,
+              tooltip: 'Columns',
+              size: 26,
+              onOpen: (position) => _showMenu(context, ref, position),
             ),
-          ),
+          ],
         ),
       ),
     );

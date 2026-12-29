@@ -291,15 +291,22 @@ class RemoteSession extends ChangeNotifier {
   }
 
   void _typeRune(RemoteClient client, int rune) {
-    if (rune == 0x0A || rune == 0x0D) {
-      const enter = RemoteKeyEvent(
-        keysym: 0xFF0D,
-        scancode: 0x1C,
+    // Keysym and scancode of the characters that are really keys.
+    final key = switch (rune) {
+      0x08 => (0xFF08, 0x0E),
+      0x09 => (0xFF09, 0x0F),
+      0x0A || 0x0D => (0xFF0D, 0x1C),
+      _ => null,
+    };
+    if (key != null) {
+      final event = RemoteKeyEvent(
+        keysym: key.$1,
+        scancode: key.$2,
         extended: false,
         unicode: null,
       );
-      client.sendKey(enter, true);
-      client.sendKey(enter, false);
+      client.sendKey(event, true);
+      client.sendKey(event, false);
       return;
     }
     final event = RemoteKeyEvent(
@@ -357,8 +364,7 @@ class RemoteSessionManager extends ChangeNotifier {
     int width = 1920,
     int height = 1080,
   }) {
-    final id =
-        '${DateTime.now().microsecondsSinceEpoch}-${_sessionCounter++}';
+    final id = '${DateTime.now().microsecondsSinceEpoch}-${_sessionCounter++}';
     final session = RemoteSession(
       id: id,
       title: title,
@@ -701,8 +707,7 @@ class RfbClientAdapter implements RemoteClient {
         .connect(host, port, password)
         .then(
           (_) => ifOpen(_session.markConnected),
-          onError: (Object error) =>
-              ifOpen(() => _session.markError('$error')),
+          onError: (Object error) => ifOpen(() => _session.markError('$error')),
         );
   }
 

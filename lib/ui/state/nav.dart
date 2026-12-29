@@ -1,13 +1,19 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+final bool isDesktop =
+    Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+
 final appNavigatorKey = GlobalKey<NavigatorState>();
 
-/// On mobile the Terminals / Remote desktops sections show a Hosts-style list
-/// of live connections. Selecting a connection switches that section to the
-/// live session view; this is true while such a view is being shown, so the
-/// section chip is only marked open on the list, never inside a session.
+/// On a phone, Sessions is a list of the open sessions. This is true while one
+/// of them is shown instead of the list.
 final liveSessionViewProvider = StateProvider<bool>((ref) => false);
+
+/// How many file transfers are running; shown next to Files in the sidebar.
+final activeTransfersProvider = StateProvider<int>((ref) => 0);
 
 enum AppSection {
   hosts,
@@ -37,7 +43,7 @@ extension AppSectionInfo on AppSection {
     AppSection.settings => 'Settings',
     AppSection.terminals => 'Terminals',
     AppSection.remotes => 'Remote desktops',
-    AppSection.sftp => 'SFTP',
+    AppSection.sftp => 'Files',
   };
 
   IconData get icon => switch (this) {
@@ -52,6 +58,37 @@ extension AppSectionInfo on AppSection {
     AppSection.settings => Icons.settings_outlined,
     AppSection.terminals => Icons.terminal,
     AppSection.remotes => Icons.desktop_windows_outlined,
-    AppSection.sftp => Icons.swap_horiz,
+    AppSection.sftp => Icons.folder_outlined,
   };
 }
+
+/// The pages in the order the sidebar lists them.
+const sidebarSections = [
+  AppSection.hosts,
+  AppSection.sftp,
+  AppSection.metrics,
+  AppSection.tunnels,
+  AppSection.snippets,
+  AppSection.keys,
+  AppSection.knownHosts,
+  AppSection.logs,
+  AppSection.teams,
+];
+
+enum SettingsPage {
+  account('Account', Icons.person_outline),
+  appearance('Appearance', Icons.palette_outlined),
+  terminal('Terminal', Icons.terminal),
+  shortcuts('Shortcuts', Icons.keyboard_outlined),
+  data('Your data', Icons.storage_outlined),
+  about('About', Icons.info_outline);
+
+  const SettingsPage(this.label, this.icon);
+
+  final String label;
+  final IconData icon;
+}
+
+final settingsPageProvider = StateProvider<SettingsPage>(
+  (ref) => SettingsPage.account,
+);

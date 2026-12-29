@@ -15,10 +15,12 @@ import '../../core/terminal/themes.dart';
 import '../state/nav.dart';
 import '../state/providers.dart';
 import '../theme/app_colors.dart';
-import '../utils/clipboard.dart';
 import '../utils/context_menu.dart';
+import '../widgets/kit.dart';
+import '../widgets/session_cover.dart';
+import '../widgets/session_tab.dart';
 import '../widgets/snippets_sidebar.dart';
-import '../widgets/window_title_bar.dart';
+import '../widgets/typed_text.dart';
 
 class TerminalScreen extends ConsumerStatefulWidget {
   const TerminalScreen({super.key});
@@ -457,7 +459,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
     final inTerminals = ref.watch(appSectionProvider) == AppSection.terminals;
     if (inTerminals && snippetEditor == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
+        if (mounted && !_isTypingHere()) {
           _paneFocusNodes[active.id]?.requestFocus();
         }
       });
@@ -465,103 +467,126 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
 
     final snippetsOpen = ref.watch(terminalSnippetsOpenProvider);
 
-    Widget terminalArea = Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          key: _terminalAreaKey,
-          child: _TileDropZone(
-            terminalAreaKey: _terminalAreaKey,
-            child: _terminalContent(
-              sessions,
-              active,
-              theme,
-              settings.fontSize,
-              manager,
+    Widget terminalArea = BesideSnippets(
+      sidebar: !snippetsOpen
+          ? null
+          : SnippetsSidebar(
+              headerActions: [
+                ToolButton(
+                  icon: Icons.search,
+                  tooltip: 'Find in terminal (Ctrl+Shift+F)',
+                  onTap: () {
+                    _hideSnippetsOnPhone();
+                    setState(() => _showSearch = !_showSearch);
+                  },
+                ),
+              ],
+              actions: [
+                SnippetAction(
+                  icon: Icons.play_arrow,
+                  label: 'Run',
+                  button: 'Run',
+                  onSelected: (snippet) => _withSnippet(
+                    manager.runInActiveSession(snippet.command),
+                    manager,
+                  ),
+                ),
+                SnippetAction(
+                  icon: Icons.playlist_play,
+                  label: 'Run in all sessions',
+                  onSelected: (snippet) {
+                    final count = manager.runInAllConnected(snippet.command);
+                    showMessage(
+                      context,
+                      count == 0
+                          ? 'No open sessions'
+                          : 'Sent to ${plural(count, 'session')}',
+                    );
+                  },
+                ),
+                SnippetAction(
+                  icon: Icons.content_paste,
+                  label: 'Paste without running',
+                  button: 'Paste',
+                  onSelected: (snippet) => _withSnippet(
+                    manager.pasteToActiveSession(snippet.command),
+                    manager,
+                  ),
+                ),
+              ],
+              footer: _TextSizeBar(
+                fontSize: settings.fontSize,
+                onZoom: _zoomBy,
+                onReset: _zoomReset,
+              ),
             ),
+      child: KeyedSubtree(
+        key: _terminalAreaKey,
+        child: _TileDropZone(
+          terminalAreaKey: _terminalAreaKey,
+          child: _terminalContent(
+            sessions,
+            active,
+            theme,
+            settings.fontSize,
+            manager,
           ),
         ),
-        if (snippetsOpen)
-          SnippetsSidebar(
-            headerActions: [
-              SidebarIconButton(
-                icon: Icons.search,
-                tooltip: 'Find in terminal (Ctrl+Shift+F)',
-                onTap: () => setState(() => _showSearch = !_showSearch),
-              ),
-            ],
-            actions: [
-              SnippetAction(
-                icon: Icons.play_arrow,
-                label: 'Run',
-                tooltip: 'Run in the active terminal',
-                onSelected: (snippet) {
-                  if (!manager.runInActiveSession(snippet.command)) {
-                    _toast('No connected terminal to run in');
-                  }
-                },
-              ),
-              SnippetAction(
-                icon: Icons.playlist_play,
-                label: 'Run in all tabs',
-                onSelected: (snippet) {
-                  if (manager.runInAllConnected(snippet.command) == 0) {
-                    _toast('No connected terminals');
-                  }
-                },
-              ),
-              SnippetAction(
-                icon: Icons.content_paste,
-                label: 'Paste',
-                tooltip: 'Paste into the active terminal',
-                onSelected: (snippet) => _toast(
-                  manager.pasteToActiveSession(snippet.command)
-                      ? 'Pasted into the active terminal'
-                      : 'No connected terminal to paste into',
-                ),
-              ),
-            ],
-            footer: _ZoomFooter(
-              fontSize: settings.fontSize,
-              onZoom: (delta) => _zoomBy(delta),
-            ),
-          ),
-      ],
+      ),
     );
 
     final sizeBadgeVisible =
         _sizeBadgeUntil != null && _sizeBadgeUntil!.isAfter(DateTime.now());
 
-    if (snippetEditor != null || sizeBadgeVisible) {
-      terminalArea = Stack(
-        children: [
-          Positioned.fill(child: terminalArea),
-          if (sizeBadgeVisible)
-            Positioned(
-              top: 10,
-              left: 0,
-              right: 0,
-              child: IgnorePointer(
-                child: Center(
-                  child: _TerminalSizeBadge(
-                    terminal: _sizeBadgeTerminal!,
-                    until: _sizeBadgeUntil!,
-                  ),
+    terminalArea = Stack(
+      children: [
+        Positioned.fill(child: terminalArea),
+        if (sizeBadgeVisible)
+          Positioned(
+            top: 10,
+            left: 0,
+            right: 0,
+            child: IgnorePointer(
+              child: Center(
+                child: _TerminalSizeBadge(
+                  terminal: _sizeBadgeTerminal!,
+                  until: _sizeBadgeUntil!,
                 ),
               ),
             ),
-          ...?snippetEditor,
-        ],
-      );
-    }
+          ),
+        snippetEditorLayer(snippetEditor),
+      ],
+    );
 
     return Scaffold(backgroundColor: AppColors.background, body: terminalArea);
   }
 
-  void _toast(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
-    );
+  /// Whether a text field next to or above the terminal has the keyboard.
+  bool _isTypingHere() {
+    final focused = FocusManager.instance.primaryFocus?.context;
+    return focused != null &&
+        focused.findAncestorWidgetOfExactType<EditableText>() != null &&
+        identical(
+          focused.findAncestorStateOfType<_TerminalScreenState>(),
+          this,
+        );
+  }
+
+  /// On a phone the snippets cover the terminal.
+  void _hideSnippetsOnPhone() {
+    if (isPhone(context)) {
+      ref.read(terminalSnippetsOpenProvider.notifier).state = false;
+    }
+  }
+
+  void _withSnippet(bool sent, SessionManager manager) {
+    if (!sent) {
+      showMessage(context, 'This session is not connected');
+      return;
+    }
+    _hideSnippetsOnPhone();
+    _paneFocusNodes[manager.activeSessionId]?.requestFocus();
   }
 }
 
@@ -668,6 +693,33 @@ class _TerminalPaneState extends State<_TerminalPane> {
     }
   }
 
+  void _typeText(String text) {
+    final terminal = widget.session.terminal;
+    // Line ends, tabs and backspaces have to arrive as those keys.
+    text
+        .replaceAll('\r\n', '\r')
+        .splitMapJoin(
+          RegExp('[\r\n\t\b]'),
+          onMatch: (match) {
+            terminal.keyInput(switch (match[0]) {
+              '\t' => TerminalKey.tab,
+              '\b' => TerminalKey.backspace,
+              _ => TerminalKey.enter,
+            });
+            return '';
+          },
+          onNonMatch: (part) {
+            if (part.isNotEmpty) terminal.textInput(part);
+            return '';
+          },
+        );
+    if (_terminalScrollController.hasClients) {
+      _terminalScrollController.jumpTo(
+        _terminalScrollController.position.maxScrollExtent,
+      );
+    }
+  }
+
   void _requestFocusWhenActive() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && widget.isActive) widget.focusNode.requestFocus();
@@ -770,6 +822,7 @@ class _TerminalPaneState extends State<_TerminalPane> {
   @override
   Widget build(BuildContext context) {
     final session = widget.session;
+    final address = '${session.request.address}:${session.request.port}';
     return LayoutBuilder(
       builder: (context, constraints) {
         final isMobile = Platform.isAndroid || Platform.isIOS;
@@ -858,7 +911,11 @@ class _TerminalPaneState extends State<_TerminalPane> {
                             context,
                           ).copyWith(scrollbars: false),
 
-                          child: _withPinchZoom(isMobile, terminalArea),
+                          child: TypedText(
+                            focusNode: widget.focusNode,
+                            onText: _typeText,
+                            child: _withPinchZoom(isMobile, terminalArea),
+                          ),
                         ),
                       ),
                     ),
@@ -869,282 +926,98 @@ class _TerminalPaneState extends State<_TerminalPane> {
             ),
             if (session.status == SessionStatus.connecting)
               Positioned.fill(
-                child: ColoredBox(
-                  color: const Color(0xCC0D0E12),
-                  child: Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const CircularProgressIndicator(),
-                        const SizedBox(height: 14),
-                        Text(
-                          session.autoRetry
-                              ? 'Reconnecting...'
-                              : 'Connecting...',
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: AppColors.textSecondary,
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        OutlinedButton(
-                          onPressed: widget.onCloseSession,
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size(0, 36),
-                            textStyle: const TextStyle(fontSize: 12.5),
-                          ),
-                          child: const Text('Cancel'),
-                        ),
-                      ],
+                child: SessionMessage(
+                  title:
+                      '${session.autoRetry ? 'Reconnecting' : 'Connecting'} to '
+                      '${session.label}',
+                  text: address,
+                  actions: [
+                    OutlinedButton(
+                      onPressed: widget.onCloseSession,
+                      child: const Text('Cancel'),
                     ),
-                  ),
+                  ],
                 ),
               ),
             if (session.status == SessionStatus.verifyingHostKey)
               Positioned.fill(
-                child: ColoredBox(
-                  color: const Color(0xCC0D0E12),
-                  child: Center(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(32),
-                      child: Container(
-                        constraints: const BoxConstraints(maxWidth: 430),
-                        padding: const EdgeInsets.all(24),
-                        decoration: BoxDecoration(
-                          color: AppColors.surface,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: AppColors.border),
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Row(
-                              children: [
-                                Icon(
-                                  session.hostKeyMismatch
-                                      ? Icons.gpp_maybe_outlined
-                                      : Icons.shield_outlined,
-                                  size: 22,
-                                  color: session.hostKeyMismatch
-                                      ? AppColors.danger
-                                      : Colors.amber,
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    session.hostKeyMismatch
-                                        ? 'Host key changed'
-                                        : 'Unknown host key',
-                                    style: const TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 14),
-                            Text(
-                              session.hostKeyMismatch
-                                  ? 'The host key for '
-                                        '${session.request.address}:${session.request.port} '
-                                        'has changed since you last connected. '
-                                        'This can happen after the server is '
-                                        'reinstalled, but it can also mean '
-                                        'someone is intercepting the connection.'
-                                  : 'The authenticity of '
-                                        '${session.request.address}:${session.request.port} '
-                                        'cannot be established. This is the first '
-                                        'time you connect to this host.',
-                              style: TextStyle(
-                                fontSize: 13,
-                                height: 1.5,
-                                color: AppColors.textSecondary,
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                            if (session.hostKeyMismatch) ...[
-                              Text(
-                                'Previous key '
-                                '${session.mismatchExpectedType ?? ''}',
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                              const SizedBox(height: 4),
-                              SelectableText(
-                                session.mismatchExpectedFingerprint ?? '',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontFamily: 'JetBrainsMono',
-                                  color: AppColors.textFaint,
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                            ],
-                            Text(
-                              '${session.hostKeyMismatch ? 'New' : 'Key'} type: '
-                              '${session.acceptedKeyType ?? 'unknown'}',
-                              style: const TextStyle(fontSize: 13),
-                            ),
-                            const SizedBox(height: 4),
-                            SelectableText(
-                              session.acceptedFingerprint ?? '',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontFamily: 'JetBrainsMono',
-                                color: session.hostKeyMismatch
-                                    ? AppColors.danger
-                                    : AppColors.accent,
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                            Text(
-                              session.hostKeyMismatch
-                                  ? 'Only continue if you verified the new key '
-                                        'out-of-band, for example directly on '
-                                        'the server. Accepting will replace the '
-                                        'stored key.'
-                                  : 'Continue only if you trust this host. An '
-                                        'attacker could otherwise intercept your '
-                                        'connection.',
-                              style: TextStyle(
-                                fontSize: 12,
-                                height: 1.4,
-                                color: session.hostKeyMismatch
-                                    ? AppColors.danger
-                                    : AppColors.textFaint,
-                              ),
-                            ),
-                            const SizedBox(height: 18),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: OutlinedButton(
-                                    onPressed: () =>
-                                        widget.onResolveHostKey(false),
-                                    style: OutlinedButton.styleFrom(
-                                      minimumSize: const Size.fromHeight(40),
-                                    ),
-                                    child: const Text('Cancel'),
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  flex: 2,
-                                  child: FilledButton(
-                                    onPressed: () =>
-                                        widget.onResolveHostKey(true),
-                                    style: FilledButton.styleFrom(
-                                      minimumSize: const Size.fromHeight(40),
-                                      backgroundColor: session.hostKeyMismatch
-                                          ? AppColors.danger
-                                          : null,
-                                    ),
-                                    child: Text(
-                                      session.hostKeyMismatch
-                                          ? 'Replace key & connect'
-                                          : 'Connect',
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
+                child: HostKeyCard(
+                  address: address,
+                  keyType: session.acceptedKeyType ?? 'unknown type',
+                  fingerprint: session.acceptedFingerprint ?? '',
+                  changed: session.hostKeyMismatch,
+                  oldKeyType: session.mismatchExpectedType,
+                  oldFingerprint: session.mismatchExpectedFingerprint,
+                  onAnswer: widget.onResolveHostKey,
                 ),
               ),
             if (session.status == SessionStatus.error)
               Positioned.fill(
-                child: ColoredBox(
-                  color: const Color(0xCC0D0E12),
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(32),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.error_outline,
-                            size: 48,
-                            color: AppColors.danger,
-                          ),
-                          const SizedBox(height: 16),
-                          Text(
-                            session.error ?? 'Connection failed',
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(fontSize: 14),
-                          ),
-                          const SizedBox(height: 20),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              OutlinedButton.icon(
-                                onPressed: () => copyToClipboard(
-                                  context,
-                                  session.error ?? 'Connection failed',
-                                  message: 'Error copied to clipboard',
-                                ),
-                                icon: const Icon(Icons.copy_outlined, size: 16),
-                                label: const Text('Copy error'),
-                                style: OutlinedButton.styleFrom(
-                                  minimumSize: const Size(0, 40),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              FilledButton.icon(
-                                onPressed: widget.onReconnect,
-                                icon: const Icon(Icons.refresh, size: 16),
-                                label: const Text('Reconnect'),
-                                style: FilledButton.styleFrom(
-                                  minimumSize: const Size(0, 40),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
+                child: SessionMessage(
+                  icon: Icons.error_outline,
+                  iconColor: AppColors.danger,
+                  title: 'Could not connect to ${session.label}',
+                  text: session.error ?? 'The connection failed',
+                  actions: [
+                    OutlinedButton(
+                      onPressed: widget.onCloseSession,
+                      child: const Text('Close'),
                     ),
-                  ),
-                ),
-              ),
-
-            if (session.status == SessionStatus.disconnected)
-              Positioned(
-                left: 12,
-                bottom: isMobile ? _MobileKeyToolbar.kHeight + 12 : 12,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _ReconnectButton(onTap: widget.onReconnect),
-                    if (session.autoRetry) ...[
-                      const SizedBox(width: 8),
-                      _AutoRetryBanner(
-                        session: session,
-                        onStop: widget.onStopAutoRetry,
+                    if (session.error case final error?)
+                      OutlinedButton(
+                        onPressed: () =>
+                            copyText(context, error, 'Message copied'),
+                        child: const Text('Copy message'),
                       ),
-                    ],
+                    FilledButton.icon(
+                      onPressed: widget.onReconnect,
+                      icon: const Icon(Icons.refresh, size: 17),
+                      label: const Text('Try again'),
+                    ),
                   ],
                 ),
               ),
-            if (session.autoRetry && session.status == SessionStatus.error)
+            if (session.status == SessionStatus.disconnected ||
+                (session.autoRetry && session.status == SessionStatus.error))
               Positioned(
-                left: 12,
-                bottom: isMobile ? _MobileKeyToolbar.kHeight + 12 : 12,
-                child: _AutoRetryBanner(
-                  session: session,
-                  onStop: widget.onStopAutoRetry,
+                left: 16,
+                right: 16,
+                bottom: isMobile ? _MobileKeyToolbar.kHeight + 16 : 16,
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (session.status == SessionStatus.disconnected)
+                      FloatChip(
+                        children: [
+                          const Text('Disconnected'),
+                          FilledButton.icon(
+                            style: smallButtonStyle(),
+                            onPressed: widget.onReconnect,
+                            icon: const Icon(Icons.refresh, size: 15),
+                            label: const Text('Reconnect'),
+                          ),
+                        ],
+                      ),
+                    if (session.autoRetry)
+                      _RetryChip(
+                        session: session,
+                        onStop: widget.onStopAutoRetry,
+                      ),
+                  ],
                 ),
               ),
             if (widget.showSearch)
               Positioned(
                 top: 12,
+                left: 12,
                 right: 12,
-                child: _SearchBar(
-                  search: widget.search,
-                  onClose: widget.onToggleSearch,
+                child: Align(
+                  alignment: Alignment.topRight,
+                  child: _FindBar(
+                    search: widget.search,
+                    onClose: widget.onToggleSearch,
+                  ),
                 ),
               ),
           ],
@@ -1153,359 +1026,257 @@ class _TerminalPaneState extends State<_TerminalPane> {
     );
   }
 
-  void _showContextMenu(BuildContext context, Offset position) {
-    showContextMenuAt<void>(
+  /// The selected text, also when new output has moved it.
+  String? _selectedText() {
+    final controller = widget.session.controller;
+    final text = controller.selectionText;
+    if (text != null && text.isNotEmpty) return text;
+    final terminal = widget.session.terminal;
+    final range =
+        controller.effectiveFrozenRange(
+          terminal.buffer.lines.absoluteStartIndex,
+        ) ??
+        controller.selection;
+    return range == null ? null : terminal.buffer.getText(range);
+  }
+
+  Future<void> _paste() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text;
+    if (text != null) {
+      widget.session.terminal.paste(SessionManager.normalizePaste(text));
+    }
+  }
+
+  Future<void> _showContextMenu(BuildContext context, Offset position) async {
+    final selected = _selectedText();
+    final run = await showContextMenuAt<VoidCallback>(
       context: context,
       globalPosition: position,
       items: [
-        PopupMenuItem(
-          onTap: () {
-            final controller = widget.session.controller;
+        AppMenuItem(
+          value: () {
+            Clipboard.setData(ClipboardData(text: selected!));
+            widget.session.controller.clearSelection();
+          },
+          enabled: selected != null && selected.isNotEmpty,
+          icon: Icons.copy_outlined,
+          label: 'Copy',
+        ),
+        AppMenuItem(value: _paste, icon: Icons.content_paste, label: 'Paste'),
+        AppMenuItem(
+          value: widget.onToggleSearch,
+          icon: Icons.search,
+          label: 'Find',
+        ),
+      ],
+    );
+    if (run != null && mounted) run();
+  }
+}
 
-            var text = controller.selectionText;
-            if (text == null || text.isEmpty) {
-              final terminal = widget.session.terminal;
-              final range =
-                  controller.effectiveFrozenRange(
-                    terminal.buffer.lines.absoluteStartIndex,
-                  ) ??
-                  controller.selection;
-              if (range != null) {
-                text = terminal.buffer.getText(range);
-              }
-            }
-            if (text == null || text.isEmpty) return;
-            Clipboard.setData(ClipboardData(text: text));
-            controller.clearSelection();
-          },
-          child: Row(
-            children: [
-              Icon(Icons.copy_outlined, size: 15, color: AppColors.accent),
-              const SizedBox(width: 12),
-              const Text('Copy'),
-            ],
-          ),
+class _RetryChip extends StatelessWidget {
+  const _RetryChip({required this.session, required this.onStop});
+
+  final TerminalSession session;
+  final VoidCallback onStop;
+
+  @override
+  Widget build(BuildContext context) {
+    final wait = session.nextRetryAt?.difference(DateTime.now());
+    final seconds = ((wait?.inMilliseconds ?? 0) / 1000).ceil();
+    return FloatChip(
+      children: [
+        const SizedBox.square(
+          dimension: 15,
+          child: CircularProgressIndicator(strokeWidth: 2),
         ),
-        PopupMenuItem(
-          onTap: () async {
-            final data = await Clipboard.getData(Clipboard.kTextPlain);
-            if (data?.text != null) {
-              widget.session.terminal.paste(
-                SessionManager.normalizePaste(data!.text!),
-              );
-            }
-          },
-          child: Row(
-            children: [
-              Icon(Icons.content_paste, size: 15, color: AppColors.accent),
-              const SizedBox(width: 12),
-              const Text('Paste'),
-            ],
-          ),
-        ),
-        PopupMenuItem(
-          onTap: widget.onToggleSearch,
-          child: Row(
-            children: [
-              Icon(Icons.search, size: 15, color: AppColors.accent),
-              const SizedBox(width: 12),
-              const Text('Find...'),
-            ],
-          ),
+        Text('Trying again in ${seconds < 1 ? 1 : seconds} s'),
+        TextButton(
+          style: smallButtonStyle(),
+          onPressed: onStop,
+          child: const Text('Stop'),
         ),
       ],
     );
   }
 }
 
-class _ZoomButton extends StatelessWidget {
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback? onTap;
+/// Looks for text in everything the terminal still remembers.
+class _FindBar extends StatefulWidget {
+  const _FindBar({required this.search, required this.onClose});
 
-  const _ZoomButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(7),
-        child: Padding(
-          padding: const EdgeInsets.all(5),
-          child: Icon(
-            icon,
-            size: 13,
-            color: onTap != null
-                ? AppColors.textSecondary
-                : AppColors.textFaint,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ReconnectButton extends StatelessWidget {
-  final VoidCallback onTap;
-
-  const _ReconnectButton({required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      elevation: 8,
-      borderRadius: BorderRadius.circular(8),
-      color: AppColors.elevated,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: AppColors.borderStrong),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.refresh, size: 14, color: AppColors.accent),
-              const SizedBox(width: 6),
-              const Text('Reconnect', style: TextStyle(fontSize: 12.5)),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _AutoRetryBanner extends StatelessWidget {
-  final TerminalSession session;
-  final VoidCallback onStop;
-
-  const _AutoRetryBanner({required this.session, required this.onStop});
-
-  @override
-  Widget build(BuildContext context) {
-    final next = session.nextRetryAt;
-    var seconds = 0;
-    if (next != null) {
-      seconds = (next.difference(DateTime.now()).inMilliseconds / 1000).ceil();
-    }
-    return Material(
-      elevation: 8,
-      borderRadius: BorderRadius.circular(8),
-      color: AppColors.elevated,
-      child: Container(
-        padding: const EdgeInsets.only(left: 12, right: 4, top: 4, bottom: 4),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: AppColors.borderStrong),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(
-              width: 14,
-              height: 14,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: AppColors.warning,
-              ),
-            ),
-            const SizedBox(width: 10),
-            Text(
-              'Reconnecting in ${seconds < 1 ? 1 : seconds}s…',
-              style: const TextStyle(fontSize: 12.5),
-            ),
-            const SizedBox(width: 4),
-            Tooltip(
-              message: 'Stop reconnecting',
-              child: InkWell(
-                onTap: onStop,
-                borderRadius: BorderRadius.circular(6),
-                child: Padding(
-                  padding: const EdgeInsets.all(6),
-                  child: Icon(
-                    Icons.close,
-                    size: 15,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SearchBar extends StatefulWidget {
   final ScrollbackSearch search;
   final VoidCallback onClose;
 
-  const _SearchBar({required this.search, required this.onClose});
-
   @override
-  State<_SearchBar> createState() => _SearchBarState();
+  State<_FindBar> createState() => _FindBarState();
 }
 
-class _SearchBarState extends State<_SearchBar> {
+class _FindBarState extends State<_FindBar> {
   final _controller = TextEditingController();
+  final _focusNode = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    // The terminal has the keyboard, so autofocus would do nothing.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusNode.requestFocus();
+    });
+  }
 
   @override
   void dispose() {
     _controller.dispose();
+    _focusNode.dispose();
     widget.search.clear();
     super.dispose();
   }
 
+  void _move(int by) {
+    final search = widget.search;
+    if (search.total > 0) {
+      setState(() => search.moveTo(search.currentIndex + by));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Material(
-      elevation: 8,
-      borderRadius: BorderRadius.circular(8),
-      color: AppColors.elevated,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              width: 200,
-              child: TextField(
-                controller: _controller,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  isDense: true,
-                  border: InputBorder.none,
-                  hintText: 'Find in buffer...',
-                  hintStyle: TextStyle(fontSize: 13),
+    final search = widget.search;
+    final found = search.total > 0;
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): widget.onClose,
+      },
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 400),
+        padding: const EdgeInsets.all(7),
+        decoration: BoxDecoration(
+          color: AppColors.card,
+          borderRadius: BorderRadius.circular(99),
+          border: Border.all(color: AppColors.border),
+          boxShadow: AppColors.popShadow,
+        ),
+        child: OnCard(
+          child: Row(
+            children: [
+              Expanded(
+                child: SearchBox(
+                  controller: _controller,
+                  focusNode: _focusNode,
+                  hint: 'Find in terminal',
+                  onChanged: (value) => setState(() => search.search(value)),
+                  onSubmitted: (_) {
+                    _move(1);
+                    _focusNode.requestFocus();
+                  },
                 ),
-                style: const TextStyle(fontSize: 13),
-                onChanged: (value) {
-                  setState(() => widget.search.search(value));
-                },
-                onSubmitted: (value) {
-                  final s = widget.search;
-                  if (s.total > 0) s.moveTo(s.currentIndex + 1);
-                },
               ),
-            ),
-            const SizedBox(width: 12),
-            Text(
-              widget.search.total == 0
-                  ? ''
-                  : '${widget.search.currentIndex + 1}/${widget.search.total}',
-              style: const TextStyle(fontSize: 12, color: Colors.white54),
-            ),
-            IconButton(
-              tooltip: 'Previous match',
-              icon: const Icon(Icons.keyboard_arrow_up, size: 18),
-              onPressed: widget.search.total == 0
-                  ? null
-                  : () {
-                      final s = widget.search;
-                      s.moveTo(s.currentIndex - 1);
-                      setState(() {});
-                    },
-            ),
-            IconButton(
-              tooltip: 'Next match',
-              icon: const Icon(Icons.keyboard_arrow_down, size: 18),
-              onPressed: widget.search.total == 0
-                  ? null
-                  : () {
-                      final s = widget.search;
-                      s.moveTo(s.currentIndex + 1);
-                      setState(() {});
-                    },
-            ),
-            IconButton(
-              tooltip: 'Close',
-              icon: const Icon(Icons.close, size: 18),
-              onPressed: widget.onClose,
-            ),
-          ],
+              if (_controller.text.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(left: 10),
+                  child: Text(
+                    found
+                        ? '${search.currentIndex + 1} of ${search.total}'
+                        : 'Not found',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ),
+              const SizedBox(width: 4),
+              ToolButton(
+                icon: Icons.keyboard_arrow_up,
+                iconSize: 19,
+                tooltip: 'Previous match',
+                onTap: found ? () => _move(-1) : null,
+              ),
+              ToolButton(
+                icon: Icons.keyboard_arrow_down,
+                iconSize: 19,
+                tooltip: 'Next match',
+                onTap: found ? () => _move(1) : null,
+              ),
+              ToolButton(
+                icon: Icons.close,
+                tooltip: 'Close (Esc)',
+                onTap: widget.onClose,
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-class _ZoomFooter extends StatelessWidget {
+class _TextSizeBar extends StatelessWidget {
+  const _TextSizeBar({
+    required this.fontSize,
+    required this.onZoom,
+    required this.onReset,
+  });
+
   final double fontSize;
   final ValueChanged<int> onZoom;
-
-  const _ZoomFooter({required this.fontSize, required this.onZoom});
+  final VoidCallback onReset;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const Divider(height: 1),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(10, 5, 10, 7),
-          child: Row(
-            children: [
-              Text(
-                'Zoom',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textFaint,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Ctrl+wheel / Ctrl+= / Ctrl+-',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    color: AppColors.textFaint,
-                  ),
-                ),
-              ),
-              _ZoomButton(
-                icon: Icons.remove,
-                tooltip: 'Zoom out (Ctrl+-)',
-                onTap: fontSize > _TerminalScreenState._minFontSize
-                    ? () => onZoom(-1)
-                    : null,
-              ),
-              SizedBox(
-                width: 44,
-                child: Text(
-                  '${(fontSize / 14 * 100).round()}%',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: AppColors.textSecondary,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-              _ZoomButton(
-                icon: Icons.add,
-                tooltip: 'Zoom in (Ctrl+=)',
-                onTap: fontSize < _TerminalScreenState._maxFontSize
-                    ? () => onZoom(1)
-                    : null,
-              ),
-            ],
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 8, 10, 8),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: AppColors.borderStrong)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              'Text size',
+              style: TextStyle(fontSize: 13.5, color: AppColors.textPrimary),
+            ),
           ),
-        ),
-      ],
+          ToolButton(
+            icon: Icons.remove,
+            iconSize: 16,
+            tooltip: 'Smaller (Ctrl -)',
+            onTap: fontSize > _TerminalScreenState._minFontSize
+                ? () => onZoom(-1)
+                : null,
+          ),
+          Tooltip(
+            message: 'Normal size (Ctrl 0)',
+            child: InkWell(
+              onTap: onReset,
+              borderRadius: BorderRadius.circular(10),
+              child: SizedBox(
+                width: 46,
+                height: 32,
+                child: Center(
+                  child: Text(
+                    '${(fontSize / _TerminalScreenState._defaultFontSize * 100).round()}%',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      color: AppColors.textPrimary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          ToolButton(
+            icon: Icons.add,
+            iconSize: 16,
+            tooltip: 'Larger (Ctrl +)',
+            onTap: fontSize < _TerminalScreenState._maxFontSize
+                ? () => onZoom(1)
+                : null,
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1513,7 +1284,7 @@ class _ZoomFooter extends StatelessWidget {
 class _MobileKeyToolbar extends StatefulWidget {
   const _MobileKeyToolbar({required this.session});
 
-  static const double kHeight = 42;
+  static const double kHeight = 46;
 
   final TerminalSession session;
 
@@ -1592,8 +1363,8 @@ class _MobileKeyToolbarState extends State<_MobileKeyToolbar> {
       child: Container(
         height: _MobileKeyToolbar.kHeight,
         decoration: BoxDecoration(
-          color: AppColors.terminalChrome,
-          border: Border(top: BorderSide(color: AppColors.border)),
+          color: AppColors.canvas,
+          border: Border(top: BorderSide(color: AppColors.borderStrong)),
         ),
         child: SingleChildScrollView(
           scrollDirection: Axis.horizontal,
@@ -1698,14 +1469,15 @@ class _KeyChip extends StatelessWidget {
       onTap: onTap,
       onDoubleTap: onDoubleTap,
       child: Container(
-        height: 30,
-        padding: const EdgeInsets.symmetric(horizontal: 9),
+        height: 34,
+        constraints: const BoxConstraints(minWidth: 38),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: highlighted ? AppColors.accentMuted : AppColors.terminalChrome,
-          borderRadius: BorderRadius.circular(7),
+          color: highlighted ? AppColors.tint : AppColors.card,
+          borderRadius: BorderRadius.circular(10),
           border: Border.all(
-            color: highlighted ? AppColors.accentBorder : AppColors.border,
+            color: highlighted ? AppColors.navLine : AppColors.border,
           ),
         ),
         child: Row(
@@ -1718,7 +1490,7 @@ class _KeyChip extends StatelessWidget {
             Text(
               label,
               style: TextStyle(
-                fontSize: 11.5,
+                fontSize: 12.5,
                 fontWeight: FontWeight.w600,
                 color: color,
               ),
@@ -1736,218 +1508,6 @@ class _KeyChip extends StatelessWidget {
             ],
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _WorkspaceTabStrip extends ConsumerStatefulWidget {
-  final List<TerminalSession> sessions;
-  final String activeId;
-  final ValueChanged<String> onSelect;
-  final ValueChanged<TerminalSession> onClose;
-  final ValueChanged<TerminalSession> onReconnect;
-  final ValueChanged<TerminalSession> onDuplicate;
-  final void Function(TerminalSession, String) onRename;
-
-  const _WorkspaceTabStrip({
-    required this.sessions,
-    required this.activeId,
-    required this.onSelect,
-    required this.onClose,
-    required this.onReconnect,
-    required this.onDuplicate,
-    required this.onRename,
-  });
-
-  @override
-  ConsumerState<_WorkspaceTabStrip> createState() => _WorkspaceTabStripState();
-}
-
-class _WorkspaceTabStripState extends ConsumerState<_WorkspaceTabStrip> {
-  int? _dropIndex;
-  double _dropGlobalX = 0;
-  final Map<String, GlobalKey> _tabKeys = {};
-  final GlobalKey _stripKey = GlobalKey();
-
-  GlobalKey _tabKey(String sessionId) =>
-      _tabKeys.putIfAbsent(sessionId, GlobalKey.new);
-
-  void _updateDropIndex(Offset globalPos) {
-    final sessions = widget.sessions;
-    var index = sessions.length;
-    var dropX = 0.0;
-    for (var i = 0; i < sessions.length; i++) {
-      final box =
-          _tabKey(sessions[i].id).currentContext?.findRenderObject()
-              as RenderBox?;
-      if (box == null) continue;
-      final left = box.localToGlobal(Offset.zero).dx;
-      final right = left + box.size.width;
-      if (globalPos.dx < right) {
-        final before = globalPos.dx < left + box.size.width / 2;
-        index = before ? i : i + 1;
-        dropX = before ? left : right;
-        break;
-      }
-    }
-    if (index == sessions.length && sessions.isNotEmpty) {
-      final lastBox =
-          _tabKey(sessions.last.id).currentContext?.findRenderObject()
-              as RenderBox?;
-      if (lastBox != null) {
-        dropX = lastBox.localToGlobal(Offset(lastBox.size.width, 0)).dx;
-      }
-    }
-    if (index != _dropIndex || dropX != _dropGlobalX) {
-      setState(() {
-        _dropIndex = index;
-        _dropGlobalX = dropX;
-      });
-    }
-  }
-
-  void _commitReorder(String draggedId) {
-    final current = [...ref.read(workspaceSessionIdsProvider)];
-    final oldIndex = current.indexOf(draggedId);
-    if (oldIndex < 0) return;
-    current.removeAt(oldIndex);
-    var insertAt = _dropIndex ?? current.length;
-    if (insertAt < 0) insertAt = 0;
-    if (insertAt > current.length) insertAt = current.length;
-    if (insertAt > oldIndex) insertAt--;
-    current.insert(insertAt, draggedId);
-    ref.read(workspaceSessionIdsProvider.notifier).state = current;
-    setState(() {
-      _dropIndex = null;
-      _dropGlobalX = 0;
-    });
-  }
-
-  double _indicatorLeft(BuildContext context) {
-    final stripBox = _stripKey.currentContext?.findRenderObject() as RenderBox?;
-    if (stripBox == null) return 0;
-    return stripBox.globalToLocal(Offset(_dropGlobalX, 0)).dx;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final sessions = widget.sessions;
-    return Container(
-      height: 40,
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        border: Border(bottom: BorderSide(color: AppColors.border)),
-      ),
-      child: DragTarget<String>(
-        onWillAcceptWithDetails: (details) =>
-            ref.read(workspaceSessionIdsProvider).contains(details.data),
-        onMove: (details) => _updateDropIndex(details.offset),
-        onAcceptWithDetails: (details) => _commitReorder(details.data),
-        onLeave: (_) {
-          if (_dropIndex != null) {
-            setState(() {
-              _dropIndex = null;
-              _dropGlobalX = 0;
-            });
-          }
-        },
-        builder: (context, candidateData, rejectedData) {
-          final showIndicator = _dropIndex != null && candidateData.isNotEmpty;
-          return Stack(
-            key: _stripKey,
-            children: [
-              ListView.builder(
-                scrollDirection: Axis.horizontal,
-                itemCount: sessions.length,
-                itemBuilder: (context, index) {
-                  final session = sessions[index];
-                  final selected = session.id == widget.activeId;
-                  return LongPressDraggable<String>(
-                    data: session.id,
-                    delay: const Duration(milliseconds: 150),
-                    feedback: Material(
-                      color: Colors.transparent,
-                      child: Container(
-                        height: 40,
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        decoration: BoxDecoration(
-                          color: AppColors.surface,
-                          border: Border(
-                            bottom: BorderSide(
-                              color: sessionStatusColor(session.status),
-                              width: 2,
-                            ),
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.grid_view_outlined,
-                              size: 13,
-                              color: AppColors.textSecondary,
-                            ),
-                            const SizedBox(width: 6),
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 150),
-                              child: Text(
-                                session.label,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: AppColors.textPrimary,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    childWhenDragging: Opacity(
-                      opacity: 0.3,
-                      child: SessionTab(
-                        session: session,
-                        selected: selected,
-                        bordered: true,
-                        onTap: () => widget.onSelect(session.id),
-                        onClose: () => widget.onClose(session),
-                        onReconnect: () => widget.onReconnect(session),
-                        onDuplicate: () => widget.onDuplicate(session),
-                        onRename: (label) => widget.onRename(session, label),
-                      ),
-                    ),
-                    child: SessionTab(
-                      session: session,
-                      selected: selected,
-                      bordered: true,
-                      onTap: () => widget.onSelect(session.id),
-                      onClose: () => widget.onClose(session),
-                      onReconnect: () => widget.onReconnect(session),
-                      onDuplicate: () => widget.onDuplicate(session),
-                      onRename: (label) => widget.onRename(session, label),
-                    ),
-                  );
-                },
-              ),
-              if (showIndicator)
-                Positioned(
-                  left: _indicatorLeft(context),
-                  top: 6,
-                  bottom: 6,
-                  width: 2,
-                  child: IgnorePointer(
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: AppColors.accent,
-                        borderRadius: BorderRadius.circular(1),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          );
-        },
       ),
     );
   }
@@ -2028,35 +1588,25 @@ class _TileDropZoneState extends ConsumerState<_TileDropZone> {
     final cols = columns.clamp(1, finalMembers.length).toInt();
     final rows = (finalMembers.length + cols - 1) ~/ cols;
 
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppColors.accent, width: 2),
-        boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 24)],
-      ),
+    return FloatCard(
+      width: 320,
       child: Column(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.grid_view_outlined, size: 16, color: AppColors.accent),
-              const SizedBox(width: 6),
-              Text(
-                'Drop to tile · ${finalMembers.length} session${finalMembers.length == 1 ? '' : 's'}',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-            ],
+          Text(
+            finalMembers.length == 1
+                ? 'Drop here to show this terminal'
+                : 'Drop here to show ${finalMembers.length} terminals side by '
+                      'side',
+            style: TextStyle(
+              fontSize: 14.5,
+              fontWeight: FontWeight.w600,
+              color: AppColors.textPrimary,
+            ),
           ),
           const SizedBox(height: 12),
           SizedBox(
-            width: 280,
             height: 140,
             child: Column(
               children: [
@@ -2157,18 +1707,18 @@ class _PreviewCell extends StatelessWidget {
       margin: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: highlighted
-            ? AppColors.accent.withValues(alpha: 0.22)
+            ? AppColors.picked
             : label.isEmpty
             ? Colors.transparent
-            : AppColors.surfaceAlt,
+            : AppColors.cardHover,
         border: Border.all(
           color: highlighted
-              ? AppColors.accent
+              ? AppColors.hi
               : label.isEmpty
               ? AppColors.border
               : AppColors.borderStrong,
         ),
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(8),
       ),
       child: Center(
         child: Padding(
@@ -2178,7 +1728,7 @@ class _PreviewCell extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 10,
+              fontSize: 12,
               color: highlighted ? AppColors.accent : AppColors.textPrimary,
             ),
           ),
@@ -2237,9 +1787,10 @@ class _TerminalSizeBadgeState extends State<_TerminalSizeBadge> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
-        color: AppColors.terminalChrome,
-        borderRadius: BorderRadius.circular(8),
+        color: AppColors.card,
+        borderRadius: BorderRadius.circular(99),
         border: Border.all(color: AppColors.border),
+        boxShadow: AppColors.popShadow,
       ),
       child: Text(
         '${widget.terminal.viewWidth} × ${widget.terminal.viewHeight}',

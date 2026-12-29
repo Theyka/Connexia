@@ -254,7 +254,7 @@ List<InlineSpan> parseInline(String text, TextStyle base) {
             fontFamily: 'JetBrainsMono',
             fontSize: (base.fontSize ?? 12.5) - 0.5,
             color: AppColors.textPrimary,
-            backgroundColor: AppColors.elevated,
+            backgroundColor: AppColors.card,
           ),
         ),
       );

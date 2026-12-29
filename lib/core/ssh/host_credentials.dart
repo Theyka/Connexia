@@ -45,15 +45,6 @@ Future<ResolvedCredentials> resolveHostCredentials(
   String? keyId;
   var decryptFailed = false;
 
-  if (username.isEmpty) {
-    return ResolvedCredentials(
-      username: '',
-      authType: authType,
-      keyId: authType == 'key' ? keyId : null,
-      decryptFailed: decryptFailed,
-    );
-  }
-
   if (authType == 'password') {
     final encrypted = host.encryptedPassword ?? group?.encryptedPassword;
     if (encrypted != null) {

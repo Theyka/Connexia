@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/db/database.dart';
 import '../theme/app_colors.dart';
 import 'select_field.dart';
+import 'side_panel.dart';
 
 class KeySelectField extends StatelessWidget {
   final String? value;
@@ -17,7 +18,7 @@ class KeySelectField extends StatelessWidget {
     required this.identities,
     required this.onChanged,
     this.validator,
-    this.label = 'Private key',
+    this.label = 'SSH key',
   });
 
   @override
@@ -53,86 +54,24 @@ class KeySelectField extends StatelessWidget {
                 },
               )
             else
-              _NoKeysBox(label: label),
+              LabeledField(
+                label: label,
+                child: NoteText(
+                  'You have no keys yet. Add one on the Keys page first.',
+                  color: AppColors.warning,
+                ),
+              ),
             if (field.hasError)
               Padding(
-                padding: const EdgeInsets.only(top: 6, left: 12),
+                padding: const EdgeInsets.only(top: 5),
                 child: Text(
                   field.errorText!,
-                  style: const TextStyle(fontSize: 12, color: AppColors.danger),
+                  style: TextStyle(fontSize: 12.5, color: AppColors.danger),
                 ),
               ),
           ],
         );
       },
-    );
-  }
-}
-
-class _NoKeysBox extends StatelessWidget {
-  const _NoKeysBox({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: AppColors.surfaceAlt,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: AppColors.border),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                Icons.vpn_key_outlined,
-                size: 16,
-                color: AppColors.textFaint,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      label.toUpperCase(),
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 0.8,
-                        color: AppColors.textFaint,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      'No keys imported yet',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                        color: AppColors.textFaint,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Icon(
-                Icons.keyboard_arrow_down,
-                size: 18,
-                color: AppColors.textFaint,
-              ),
-            ],
-          ),
-        ),
-      ],
     );
   }
 }

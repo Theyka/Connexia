@@ -120,9 +120,7 @@ class TeamCrypto {
       nonceLength: AesGcm.defaultNonceLength,
       macLength: AesGcm.aesGcmMac.macLength,
     );
-    return utf8.decode(
-      await AesGcm.with256bits().decrypt(box, secretKey: key),
-    );
+    return utf8.decode(await AesGcm.with256bits().decrypt(box, secretKey: key));
   }
 
   /// Derives the encryption key, bound to both public keys involved.

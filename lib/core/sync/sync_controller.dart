@@ -259,7 +259,11 @@ class SyncController extends Notifier<SyncState> {
         _pendingEmail = email;
         _pendingPassword = password;
         _challengeToken = result.challengeToken;
-        state = state.copyWith(busy: false, totpChallenge: true, clearError: true);
+        state = state.copyWith(
+          busy: false,
+          totpChallenge: true,
+          clearError: true,
+        );
         return;
       }
       await _completeSession(result.token!, result.userId!, email, password);
@@ -601,7 +605,11 @@ class SyncController extends Notifier<SyncState> {
           await _setInt('syncRevision', 0);
           await _setDirty(false);
           await _setBase(local, 0);
-          state = state.copyWith(revision: 0, pendingSync: false, clearError: true);
+          state = state.copyWith(
+            revision: 0,
+            pendingSync: false,
+            clearError: true,
+          );
         }
         return;
       }

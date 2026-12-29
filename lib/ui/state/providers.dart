@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -23,10 +21,6 @@ final appDatabaseProvider = Provider<AppDatabase>((ref) {
 });
 
 final appSectionProvider = StateProvider<AppSection>((ref) => AppSection.hosts);
-
-final sidebarOpenProvider = StateProvider<bool>(
-  (ref) => !(Platform.isAndroid || Platform.isIOS),
-);
 
 final terminalSnippetsOpenProvider = StateProvider<bool>((ref) => false);
 
@@ -140,6 +134,9 @@ class SessionLogsController extends AsyncNotifier<SessionLogsState> {
 
   String _query = '';
 
+  /// Only sessions that are still open, or only ended ones; null for all.
+  bool? _active;
+
   @override
   Future<SessionLogsState> build() async {
     ref.watch(sessionLogChangesProvider);
@@ -149,8 +146,12 @@ class SessionLogsController extends AsyncNotifier<SessionLogsState> {
 
   Future<SessionLogsState> _load() async {
     final db = ref.read(appDatabaseProvider);
-    final logs = await db.getSessionLogs(limit: pageSize, search: _query);
-    final total = await db.countSessionLogs(search: _query);
+    final logs = await db.getSessionLogs(
+      limit: pageSize,
+      search: _query,
+      active: _active,
+    );
+    final total = await db.countSessionLogs(search: _query, active: _active);
     return SessionLogsState(
       logs: logs,
       hasMore: logs.length < total,
@@ -160,12 +161,14 @@ class SessionLogsController extends AsyncNotifier<SessionLogsState> {
     );
   }
 
-  Future<void> setQuery(String query) async {
+  Future<void> setFilter({required String query, bool? active}) async {
     final trimmed = query.trim();
-    if (trimmed == _query) return;
+    if (trimmed == _query && active == _active) return;
     _query = trimmed;
-    state = const AsyncLoading();
-    state = await AsyncValue.guard(_load);
+    _active = active;
+    final loaded = await AsyncValue.guard(_load);
+    // Another filter may have been set in the meantime.
+    if (trimmed == _query && active == _active) state = loaded;
   }
 
   Future<void> loadMore() async {
@@ -178,6 +181,7 @@ class SessionLogsController extends AsyncNotifier<SessionLogsState> {
         limit: SessionLogsController.pageSize,
         offset: current.logs.length,
         search: _query,
+        active: _active,
       );
       state = AsyncData(
         SessionLogsState(
@@ -197,6 +201,7 @@ class SessionLogsController extends AsyncNotifier<SessionLogsState> {
     final db = ref.read(appDatabaseProvider);
     await db.clearSessionLogs();
     _query = '';
+    _active = null;
     state = const AsyncData(SessionLogsState.empty);
   }
 }

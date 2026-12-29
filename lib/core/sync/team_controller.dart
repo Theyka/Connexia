@@ -635,8 +635,7 @@ class TeamController extends Notifier<TeamState> {
         // A baseline stored by an older version may come from another device.
         // Rows missing here were then never deleted, so they are kept.
         final baseIsCurrent =
-            await _db.getSetting('syncBaseFormat.$workspaceId') ==
-            _baseFormat;
+            await _db.getSetting('syncBaseFormat.$workspaceId') == _baseFormat;
         if (!baseIsCurrent) base = base?.onlyRowsIn(local);
 
         final remoteUnchanged =
@@ -711,12 +710,7 @@ class TeamController extends Notifier<TeamState> {
         }
 
         if (!mergedEqualsRemote || outdated) {
-          if (await _pushWorkspace(
-            workspaceId,
-            key,
-            merged,
-            remote.revision,
-          )) {
+          if (await _pushWorkspace(workspaceId, key, merged, remote.revision)) {
             await _setBase(workspaceId, merged, remote.revision + 1);
           } else {
             continue;
@@ -848,10 +842,7 @@ class TeamController extends Notifier<TeamState> {
       'syncBaseSnapshot.$workspaceId',
       jsonEncode(data.toJson()),
     );
-    await _db.setSetting(
-      'syncBaseRevision.$workspaceId',
-      revision.toString(),
-    );
+    await _db.setSetting('syncBaseRevision.$workspaceId', revision.toString());
     await _db.setSetting('syncBaseFormat.$workspaceId', _baseFormat);
   }
 

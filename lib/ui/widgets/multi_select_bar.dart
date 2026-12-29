@@ -16,6 +16,7 @@ class MultiSelectAction {
   });
 }
 
+/// What can be done with the picked cards; floats above the page.
 class MultiSelectBar extends StatelessWidget {
   final int count;
   final List<MultiSelectAction> actions;
@@ -28,73 +29,70 @@ class MultiSelectBar extends StatelessWidget {
     required this.onClose,
   });
 
+  static const _text = Color(0xFFEEF2F0);
+
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(9),
-        border: Border.all(color: AppColors.accentBorder),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x33000000),
-            blurRadius: 12,
-            offset: Offset(0, 4),
-          ),
-        ],
+      padding: const EdgeInsets.fromLTRB(18, 6, 6, 6),
+      decoration: ShapeDecoration(
+        color: AppColors.isDark
+            ? const Color(0xFF343B4C)
+            : const Color(0xFF1D212C),
+        shape: const StadiumBorder(),
+        shadows: AppColors.popShadow,
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            '$count selected',
-            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(width: 12),
-          for (final action in actions) ...[
-            _barButton(action),
-            const SizedBox(width: 6),
-          ],
-          const SizedBox(width: 10),
-          InkWell(
-            onTap: onClose,
-            borderRadius: BorderRadius.circular(6),
-            child: Padding(
-              padding: EdgeInsets.all(4),
-              child: Icon(
-                Icons.close,
-                size: 16,
-                color: AppColors.textSecondary,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '$count selected',
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: _text,
               ),
             ),
-          ),
-        ],
+            const SizedBox(width: 10),
+            for (final action in actions) _button(action),
+            _button(
+              MultiSelectAction(icon: Icons.close, label: '', onTap: onClose),
+              tooltip: 'Clear selection',
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _barButton(MultiSelectAction action) {
-    final style = TextButton.styleFrom(
-      minimumSize: const Size(0, 32),
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-      foregroundColor: action.danger ? AppColors.danger : AppColors.accent,
+  Widget _button(MultiSelectAction action, {String? tooltip}) {
+    final color = action.danger ? const Color(0xFFFFAAA2) : _text;
+    final style = ButtonStyle(
+      minimumSize: const WidgetStatePropertyAll(Size(34, 34)),
+      foregroundColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.disabled)
+            ? color.withValues(alpha: 0.4)
+            : color,
+      ),
+      overlayColor: const WidgetStatePropertyAll(Color(0x24FFFFFF)),
+      padding: WidgetStatePropertyAll(
+        EdgeInsets.symmetric(horizontal: action.label.isEmpty ? 0 : 13),
+      ),
+      shape: const WidgetStatePropertyAll(StadiumBorder()),
     );
     if (action.label.isEmpty) {
       return IconButton(
+        tooltip: tooltip,
         onPressed: action.onTap,
-        icon: Icon(action.icon, size: 15),
-        style: IconButton.styleFrom(
-          minimumSize: const Size(32, 32),
-          foregroundColor: action.danger ? AppColors.danger : AppColors.accent,
-        ),
-        padding: const EdgeInsets.all(4),
+        icon: Icon(action.icon, size: 17),
+        style: style,
       );
     }
     return TextButton.icon(
       onPressed: action.onTap,
-      icon: Icon(action.icon, size: 15),
+      icon: Icon(action.icon, size: 16),
       label: Text(action.label),
       style: style,
     );

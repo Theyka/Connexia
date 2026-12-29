@@ -47,8 +47,9 @@ class WorkspaceSecrets {
     final knownRows = [
       for (final snapshot in known)
         {
-          for (final MapEntry(key: name, value: rows)
-              in _collections(snapshot).entries)
+          for (final MapEntry(key: name, value: rows) in _collections(
+            snapshot,
+          ).entries)
             name: {for (final row in rows) row['id']: row},
         },
     ];
@@ -110,8 +111,9 @@ class WorkspaceSecrets {
     convert,
   ) async {
     final result = <String, List<Map<String, dynamic>>>{};
-    for (final MapEntry(key: collection, value: rows)
-        in _collections(data).entries) {
+    for (final MapEntry(key: collection, value: rows) in _collections(
+      data,
+    ).entries) {
       final converted = <Map<String, dynamic>>[];
       for (final row in rows) {
         final copy = {...row};

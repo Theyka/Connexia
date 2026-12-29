@@ -5,26 +5,27 @@ import 'package:cryptography/cryptography.dart';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:path/path.dart' as p;
 
-Future<String?> computeKeyFingerprint(String pemText) async {
+/// The fingerprint of an OpenSSH public key line, as ssh-keygen shows it.
+Future<String?> publicKeyFingerprint(String publicKey) async {
+  final parts = publicKey.trim().split(RegExp(r'\s+'));
+  if (parts.length < 2) return null;
   try {
-    final pairs = SSHKeyPair.fromPem(pemText, '');
-    if (pairs.isEmpty) return null;
-    final blob = pairs.first.toPublicKey().encode();
-    final digest = await Sha256().hash(blob);
-    final encoded = base64.encode(digest.bytes).replaceAll('=', '');
-    return 'SHA256:$encoded';
+    final digest = await Sha256().hash(
+      base64.decode(base64.normalize(parts[1])),
+    );
+    return 'SHA256:${base64.encode(digest.bytes).replaceAll('=', '')}';
   } catch (_) {
     return null;
   }
 }
 
-String shortKeyType(String type) {
-  if (type.startsWith('ecdsa-')) return 'ECDSA';
-  if (type == 'ssh-ed25519') return 'Ed25519';
-  if (type == 'ssh-rsa' || type == 'rsa-sha2-256' || type == 'rsa-sha2-512') {
-    return 'RSA';
-  }
-  return type;
+/// `ssh-ed25519 AAAA...` gives ED25519.
+String keyTypeOf(String publicKey) {
+  final type = publicKey.trim().split(RegExp(r'\s+')).first;
+  if (type.contains('ed25519')) return 'ED25519';
+  if (type.startsWith('ecdsa')) return 'ECDSA';
+  if (type.contains('rsa')) return 'RSA';
+  return type.toUpperCase();
 }
 
 String? publicKeyFromPem(String pemText, {String comment = ''}) {
@@ -43,10 +44,14 @@ String? publicKeyFromPem(String pemText, {String comment = ''}) {
 }
 
 enum GenKeyType {
-  ed25519('ED25519', 'ed25519', 'OpenSSH 6.5+'),
-  ecdsa('ECDSA', 'ecdsa', 'OpenSSH 5.7+'),
-  rsa('RSA', 'rsa', 'Legacy devices'),
-  mlDsa('ML-DSA', 'ml-dsa-87', 'Supported only on ML-DSA-enabled servers');
+  ed25519('ED25519', 'ed25519', 'The best choice for almost every server.'),
+  ecdsa('ECDSA', 'ecdsa', 'For servers that do not accept ED25519.'),
+  rsa('RSA', 'rsa', 'For old servers and network devices.'),
+  mlDsa(
+    'ML-DSA',
+    'ml-dsa-87',
+    'Safe against quantum computers. Only very new servers accept it.',
+  );
 
   const GenKeyType(this.label, this.sshFlag, this.info);
 

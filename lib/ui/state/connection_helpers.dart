@@ -5,7 +5,8 @@ import '../../core/db/database.dart';
 import '../../core/host_protocol.dart';
 import '../../core/ssh/host_credentials.dart';
 import '../../core/ssh/session_manager.dart';
-import '../theme/app_colors.dart';
+import '../widgets/kit.dart';
+import '../widgets/side_panel.dart';
 import '../widgets/text_prompt_dialog.dart';
 import 'nav.dart';
 import 'providers.dart';
@@ -84,22 +85,19 @@ Future<bool> confirmInsecureProtocol(
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
-      icon: const Icon(Icons.warning_amber_rounded, color: AppColors.warning),
       title: Text('${protocol.label} is not encrypted'),
       content: Text(
         '${protocol.label} sends everything you type, including passwords, '
-        'over the network in plain text. Only continue on a network and host '
-        'you trust.',
-        style: const TextStyle(fontSize: 13),
+        'as plain text. Only go on if you trust the network and the host.',
       ),
       actions: [
-        TextButton(
+        OutlinedButton(
           onPressed: () => Navigator.of(context).pop(false),
           child: const Text('Cancel'),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(true),
-          child: const Text('Continue'),
+          child: const Text('Connect anyway'),
         ),
       ],
     ),
@@ -251,41 +249,43 @@ class _CredentialsDialogState extends State<_CredentialsDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      icon: const Icon(Icons.lock_outline, color: AppColors.warning),
-      title: Text('Credentials for ${widget.hostName}'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              'No saved credentials for this host. Enter them to connect.',
-              style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+    return OnCard(
+      child: AlertDialog(
+        title: Text('Sign in to ${widget.hostName}'),
+        content: SizedBox(
+          width: 360,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('No username is saved for this host.'),
+                const SizedBox(height: 14),
+                AppTextField(
+                  label: 'Username',
+                  controller: _username,
+                  autofocus: true,
+                  textInputAction: TextInputAction.next,
+                ),
+                const SizedBox(height: 14),
+                AppTextField(
+                  label: 'Password',
+                  controller: _password,
+                  secret: true,
+                  onSubmitted: (_) => _submit(),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _username,
-            autofocus: true,
-            decoration: const InputDecoration(labelText: 'Username'),
+        ),
+        actions: [
+          OutlinedButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
           ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _password,
-            obscureText: true,
-            decoration: const InputDecoration(labelText: 'Password'),
-            onSubmitted: (_) => _submit(),
-          ),
+          FilledButton(onPressed: _submit, child: const Text('Connect')),
         ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(onPressed: _submit, child: const Text('Connect')),
-      ],
     );
   }
 }
@@ -299,13 +299,6 @@ Future<String?> promptSecret(
   title: title,
   label: label,
   confirmLabel: 'Connect',
-  icon: const Icon(Icons.lock_outline, color: AppColors.warning),
   obscure: true,
   requireText: true,
 );
-
-Future<void> quickConnect(WidgetRef ref, HostConnectionRequest request) async {
-  ref.read(sessionManagerProvider).openSession(request);
-  ref.read(appSectionProvider.notifier).state = AppSection.terminals;
-  ref.read(liveSessionViewProvider.notifier).state = true;
-}

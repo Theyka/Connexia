@@ -4,6 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../theme/app_colors.dart';
+import 'kit.dart';
+
 mixin BandSelection<T extends StatefulWidget> on State<T> {
   final GlobalKey bandStackKey = GlobalKey();
   final Map<String, GlobalKey> bandCardKeys = {};
@@ -35,19 +38,14 @@ mixin BandSelection<T extends StatefulWidget> on State<T> {
   GlobalKey bandCardKey(String key) =>
       bandCardKeys.putIfAbsent(key, () => GlobalKey());
 
-  bool pointOverCard(Offset globalPosition) {
-    for (final key in bandCardKeys.values) {
-      final box = key.currentContext?.findRenderObject() as RenderBox?;
-      if (box == null) continue;
-      final local = box.globalToLocal(globalPosition);
-      if (local.dx >= 0 &&
-          local.dy >= 0 &&
-          local.dx <= box.size.width &&
-          local.dy <= box.size.height) {
-        return true;
-      }
-    }
-    return false;
+  bool pointOverCard(Offset globalPosition) =>
+      bandCardKeys.keys.any((key) => isOverCard(key, globalPosition));
+
+  bool isOverCard(String key, Offset globalPosition) {
+    final box =
+        bandCardKeys[key]?.currentContext?.findRenderObject() as RenderBox?;
+    return box != null &&
+        (Offset.zero & box.size).contains(box.globalToLocal(globalPosition));
   }
 
   Rect bandRectLocal() {
@@ -72,9 +70,9 @@ mixin BandSelection<T extends StatefulWidget> on State<T> {
       child: IgnorePointer(
         child: Container(
           decoration: BoxDecoration(
-            color: const Color(0x335B9DF7),
-            border: Border.all(color: const Color(0xFF5B9DF7)),
-            borderRadius: BorderRadius.circular(2),
+            color: AppColors.hi.withValues(alpha: 0.2),
+            border: Border.all(color: AppColors.hi),
+            borderRadius: BorderRadius.circular(3),
           ),
         ),
       ),
@@ -82,8 +80,10 @@ mixin BandSelection<T extends StatefulWidget> on State<T> {
   }
 
   void onBandPointerDown(PointerDownEvent event) {
+    if (NoBand.owns(event.pointer)) return;
     if ((event.buttons & 1) == 0) return;
     if (pointOverCard(event.position)) return;
+    if (!_isTouch && _overScrollbar(event.position)) return;
     if (_isTouch) {
       _bandArmPosition = event.position;
       _bandArmTimer?.cancel();
@@ -94,6 +94,12 @@ mixin BandSelection<T extends StatefulWidget> on State<T> {
       return;
     }
     _startBand(event.position);
+  }
+
+  bool _overScrollbar(Offset globalPosition) {
+    final box = bandStackKey.currentContext?.findRenderObject() as RenderBox?;
+    return box != null &&
+        box.globalToLocal(globalPosition).dx > box.size.width - 14;
   }
 
   void _startBand(Offset position) {

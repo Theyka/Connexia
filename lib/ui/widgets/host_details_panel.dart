@@ -1,1297 +1,815 @@
 import 'dart:async';
 
-import 'package:drift/drift.dart' as drift;
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/crypto/vault.dart';
 import '../../core/db/database.dart';
-import '../../core/debug_log.dart';
 import '../../core/host_protocol.dart';
 import '../../core/sync/team_controller.dart';
 import '../state/connection_helpers.dart';
 import '../state/providers.dart';
 import '../theme/app_colors.dart';
+import '../utils/host_icons.dart';
+import 'color_tile.dart';
 import 'key_select_field.dart';
+import 'kit.dart';
 import 'select_field.dart';
+import 'side_panel.dart';
 
-class HostDetailsPanel extends ConsumerStatefulWidget {
-  final Host? host;
-  final bool editing;
-  final bool creating;
-  final Group? group;
-  final bool groupCreating;
-  final List<Group> groups;
-  final List<Identity> identities;
-  final String? initialGroupId;
-  final VoidCallback onClose;
+const _protocolOptions = [
+  SelectOption('ssh', 'SSH'),
+  SelectOption('telnet', 'Telnet'),
+  SelectOption('rdp', 'Remote desktop (RDP)'),
+  SelectOption('vnc', 'VNC'),
+];
 
-  const HostDetailsPanel({
+const _authOptions = <(String, String, IconData?)>[
+  ('password', 'Password', Icons.lock_outline),
+  ('key', 'Key', Icons.vpn_key_outlined),
+];
+
+const _gap = SizedBox(height: 12);
+
+/// Whether hosts in [group] can sign in with what is saved in the group.
+bool groupHasSignIn(Group? group) =>
+    group != null &&
+    ((group.username ?? '').isNotEmpty ||
+        group.keyId != null ||
+        group.encryptedPassword != null);
+
+/// Whether a saved password is more than an encrypted empty text, which hosts
+/// made without a password have.
+Future<bool> _hasPassword(Vault vault, String? encrypted) async {
+  if (encrypted == null) return false;
+  try {
+    return (await vault.decrypt(encrypted)).isNotEmpty;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// The form for one host. Changes to an existing host save on their own, a new
+/// one waits for the button.
+class HostPanel extends ConsumerStatefulWidget {
+  const HostPanel({
     super.key,
     this.host,
-    this.editing = false,
-    this.creating = false,
-    this.group,
-    this.groupCreating = false,
     required this.groups,
     required this.identities,
     this.initialGroupId,
     required this.onClose,
+    this.onDelete,
   });
 
-  @override
-  ConsumerState<HostDetailsPanel> createState() => _HostDetailsPanelState();
-}
-
-class _HostDetailsPanelState extends ConsumerState<HostDetailsPanel> {
-  @override
-  Widget build(BuildContext context) {
-    if (widget.groupCreating || widget.group != null) {
-      return _GroupFormPanel(
-        group: widget.group,
-        identities: widget.identities,
-        onSaved: widget.onClose,
-      );
-    }
-    if (widget.creating || (widget.editing && widget.host != null)) {
-      return _HostFormPanel(
-        host: widget.host,
-        groups: widget.groups,
-        identities: widget.identities,
-        initialGroupId: widget.initialGroupId,
-        onSaved: widget.onClose,
-      );
-    }
-    return const _PanelScaffold(child: SizedBox.shrink());
-  }
-}
-
-class _PanelScaffold extends StatelessWidget {
-  final Widget child;
-
-  const _PanelScaffold({required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 140),
-      curve: Curves.easeOutCubic,
-
-      builder: (context, t, child) => Opacity(
-        opacity: t,
-        child: Transform.translate(
-          offset: Offset((1 - t) * 14, 0),
-          child: child,
-        ),
-      ),
-      child: Container(
-        width: double.infinity,
-        constraints: const BoxConstraints(maxWidth: 320),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          border: Border(left: BorderSide(color: AppColors.border)),
-        ),
-        child: Theme(
-          data: theme.copyWith(
-            textTheme: theme.textTheme.copyWith(
-              bodyLarge: TextStyle(fontSize: 13, color: AppColors.textPrimary),
-              bodyMedium: TextStyle(fontSize: 13, color: AppColors.textPrimary),
-            ),
-            inputDecorationTheme: theme.inputDecorationTheme.copyWith(
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 12,
-              ),
-            ),
-          ),
-          child: child,
-        ),
-      ),
-    );
-  }
-}
-
-class _SaveStatusLabel extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final Color color;
-
-  const _SaveStatusLabel({
-    required this.icon,
-    required this.label,
-    required this.color,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 13, color: color),
-        const SizedBox(width: 4),
-        Text(label, style: TextStyle(fontSize: 11, color: color)),
-        const SizedBox(width: 6),
-      ],
-    );
-  }
-}
-
-class _SectionCard extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final List<Widget> children;
-
-  const _SectionCard({
-    required this.icon,
-    required this.title,
-    required this.children,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      decoration: BoxDecoration(
-        color: AppColors.card,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-            child: Row(
-              children: [
-                Icon(icon, size: 15, color: AppColors.accent),
-                const SizedBox(width: 8),
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.8,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const Divider(height: 1),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: children,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _HostFormPanel extends ConsumerStatefulWidget {
   final Host? host;
   final List<Group> groups;
   final List<Identity> identities;
   final String? initialGroupId;
-  final VoidCallback onSaved;
-
-  const _HostFormPanel({
-    required this.host,
-    required this.groups,
-    required this.identities,
-    required this.onSaved,
-    this.initialGroupId,
-  });
+  final VoidCallback onClose;
+  final Future<void> Function()? onDelete;
 
   @override
-  ConsumerState<_HostFormPanel> createState() => _HostFormPanelState();
+  ConsumerState<HostPanel> createState() => _HostPanelState();
 }
 
-class _HostFormPanelState extends ConsumerState<_HostFormPanel> {
-  final _formKey = GlobalKey<FormState>();
+class _HostPanelState extends ConsumerState<HostPanel> {
+  late final Host? _host = widget.host;
+  late final String _id = _host?.id ?? const Uuid().v4();
 
-  late final TextEditingController _name;
-  late final TextEditingController _address;
-  late final TextEditingController _port;
-  late final TextEditingController _username;
-  late final TextEditingController _password;
-  late final TextEditingController _tags;
-  late final TextEditingController _domain;
-
-  late HostProtocol _protocol;
-  late String _authType;
-  String? _keyId;
-  String? _groupId;
-  bool _savePassword = true;
-  bool _showPassword = false;
-
-  bool _initializing = true;
-  Timer? _saveTimer;
-  bool _saving = false;
-  bool _justSaved = false;
-  late final String _draftId;
+  // Still needed when the panel closes with something left to save.
+  late final AppDatabase _db = ref.read(appDatabaseProvider);
+  late final Vault _vault = ref.read(vaultProvider);
 
   /// Where a new host goes. Fixed, so that switching the workspace while the
   /// form is open doesn't move it.
-  String? _workspaceId;
+  late final String? _workspaceId = ref.read(activeWorkspaceIdProvider);
 
   /// The encrypted password the host had when the form was opened.
-  late final String? _savedPassword = widget.host?.encryptedPassword;
+  late final String? _savedPassword = _host?.encryptedPassword;
 
-  bool get _isEditing => widget.host != null;
+  late final _name = TextEditingController(text: _host?.name);
+  late final _address = TextEditingController(text: _host?.address);
+  late final _port = TextEditingController(
+    text: '${_host?.port ?? _protocol.defaultPort}',
+  );
+  late final _username = TextEditingController(text: _host?.username);
+  final _password = TextEditingController();
+  late final _tags = TextEditingController(text: _host?.tags);
+  late final _domain = TextEditingController(text: _host?.domain);
+  late final _notes = TextEditingController(text: _host?.notes);
+
+  late HostProtocol _protocol = HostProtocol.fromId(_host?.protocol);
+  late bool _protocolPicked = _editing;
+  late String? _groupId = _host?.groupId ?? widget.initialGroupId;
+
+  /// Whether the host has a sign-in of its own instead of the one of the group.
+  late bool _ownSignIn;
+  late String _authType;
+  late String? _keyId = _host?.keyId;
+  late int? _color = _host?.color;
+  bool _savePassword = true;
+  bool _hasSavedPassword = false;
+
+  String? _addressError;
+  Timer? _saveTimer;
+  bool _saving = false;
+  bool _saved = false;
+
+  bool get _editing => _host != null;
+
+  Group? get _group =>
+      widget.groups.where((group) => group.id == _groupId).firstOrNull;
+
+  List<TextEditingController> get _controllers => [
+    _name,
+    _address,
+    _port,
+    _username,
+    _password,
+    _tags,
+    _domain,
+    _notes,
+  ];
 
   @override
   void initState() {
     super.initState();
-    if (!_isEditing) _workspaceId = ref.read(activeWorkspaceIdProvider);
-    final host = widget.host;
-    final sw = Stopwatch()..start();
-    writeDebugLog(
-      'editor: host form initState editing=${host != null} '
-      'groups=${widget.groups.length} keys=${widget.identities.length}',
-    );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      writeDebugLog('editor: host form built in ${sw.elapsedMilliseconds}ms');
+    final authType = _host?.authType ?? 'password';
+    _authType = authType.isEmpty ? 'password' : authType;
+    _ownSignIn = _editing ? authType.isNotEmpty : !groupHasSignIn(_group);
+    if (!_editing) _useGroupDefaults();
+    // Read now: they must not be created while the panel closes.
+    _db;
+    _vault;
+    _workspaceId;
+    for (final controller in _controllers) {
+      controller.addListener(_changed);
+    }
+    _hasPassword(_vault, _savedPassword).then((value) {
+      if (mounted && value) setState(() => _hasSavedPassword = true);
     });
-    _draftId = host?.id ?? const Uuid().v4();
-    _protocol = HostProtocol.fromId(host?.protocol);
-    _name = TextEditingController(text: host?.name ?? '');
-    _address = TextEditingController(text: host?.address ?? '');
-    _port = TextEditingController(
-      text: (host?.port ?? _protocol.defaultPort).toString(),
-    );
-    _username = TextEditingController(text: host?.username ?? '');
-    _password = TextEditingController();
-    _tags = TextEditingController(text: host?.tags ?? '');
-    _domain = TextEditingController(text: host?.domain ?? '');
-
-    _authType = host?.authType ?? 'password';
-    _keyId = host?.keyId;
-    _groupId = host?.groupId ?? widget.initialGroupId;
-
-    for (final controller in [
-      _name,
-      _address,
-      _port,
-      _username,
-      _password,
-      _tags,
-      _domain,
-    ]) {
-      controller.addListener(_onFormChanged);
-    }
-
-    if (host == null) {
-      _applyGroupDefaults().whenComplete(() {
-        _initializing = false;
-        if (mounted) _scheduleSave();
-      });
-    } else {
-      _initializing = false;
-      final saved = _savedPassword;
-      if (saved != null) _checkSavedPassword(saved);
-    }
   }
 
   @override
   void dispose() {
+    // What was typed in the last moment must not get lost.
+    if (_saveTimer?.isActive ?? false) _save();
     _saveTimer?.cancel();
-    for (final controller in [
-      _name,
-      _address,
-      _port,
-      _username,
-      _password,
-      _tags,
-      _domain,
-    ]) {
-      controller.removeListener(_onFormChanged);
+    for (final controller in _controllers) {
+      controller.dispose();
     }
-    _name.dispose();
-    _address.dispose();
-    _port.dispose();
-    _username.dispose();
-    _password.dispose();
-    _tags.dispose();
-    _domain.dispose();
     super.dispose();
   }
 
-  void _onFormChanged() {
-    if (_initializing) return;
-    setState(() => _justSaved = false);
-    _scheduleSave();
-  }
-
-  void _markDirty() {
-    if (_initializing) return;
-    setState(() => _justSaved = false);
-    _scheduleSave();
-  }
-
-  void _scheduleSave() {
-    _saveTimer?.cancel();
-    setState(() => _saving = true);
-    _saveTimer = Timer(const Duration(milliseconds: 700), _saveNow);
-  }
-
-  String get _effectiveAuthType =>
-      _protocol == HostProtocol.ssh ? _authType : 'password';
-
-  String? get _domainForSave {
-    if (_protocol != HostProtocol.rdp) return null;
-    final d = _domain.text.trim();
-    return d.isEmpty ? null : d;
-  }
-
-  void _onProtocolChanged(HostProtocol next) {
-    final prevDefault = _protocol.defaultPort;
+  void _changed() {
     setState(() {
-      _protocol = next;
-      if (int.tryParse(_port.text) == prevDefault) {
-        _port.text = next.defaultPort.toString();
+      _addressError = null;
+      _saved = false;
+      _saving = _editing;
+    });
+    if (!_editing) return;
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 700), _save);
+  }
+
+  /// [change] is something that was picked, not typed.
+  void _set(VoidCallback change) {
+    change();
+    _changed();
+  }
+
+  void _useGroupDefaults() {
+    final group = _group;
+    if (_protocolPicked || (group?.protocol == null && group?.port == null)) {
+      return;
+    }
+    if (group!.protocol != null) {
+      _protocol = HostProtocol.fromId(group.protocol);
+    }
+    _port.text = '${group.port ?? _protocol.defaultPort}';
+    if (_protocol == HostProtocol.rdp && group.domain != null) {
+      _domain.text = group.domain!;
+    }
+  }
+
+  void _pickGroup(String? id) => _set(() {
+    _groupId = id;
+    if (!groupHasSignIn(_group)) {
+      _ownSignIn = true;
+    } else if (!_editing) {
+      _ownSignIn = false;
+    }
+    _useGroupDefaults();
+  });
+
+  void _pickProtocol(HostProtocol next) => _set(() {
+    if (int.tryParse(_port.text) == _protocol.defaultPort) {
+      _port.text = '${next.defaultPort}';
+    }
+    _protocol = next;
+    _protocolPicked = true;
+  });
+
+  String get _effectiveAuthType => !_ownSignIn
+      ? ''
+      : _protocol == HostProtocol.ssh
+      ? _authType
+      : 'password';
+
+  /// The password for the current form contents, encrypted. A blank field keeps
+  /// the password that was already saved: it is never shown in the form.
+  Future<String?> _encryptedPassword(String typed) async {
+    if (typed.isEmpty) return _savePassword ? _savedPassword : null;
+    return _vault.encrypt(typed);
+  }
+
+  /// Returns the host as it is now in the database, or null when there is
+  /// nothing to save yet.
+  Future<Host?> _save() async {
+    _saveTimer?.cancel();
+    // Everything from the form is read before the first wait, because it may
+    // be gone afterwards.
+    final address = _address.text.trim();
+    final name = _name.text.trim();
+    final authType = _effectiveAuthType;
+    final typed = authType == 'password' ? _password.text.trim() : '';
+    final domain = _protocol == HostProtocol.rdp ? _domain.text.trim() : '';
+    final values = HostsCompanion(
+      id: Value(_id),
+      workspaceId: _editing ? const Value.absent() : Value(_workspaceId),
+      name: Value(name.isEmpty ? address : name),
+      address: Value(address),
+      port: Value(int.tryParse(_port.text) ?? _protocol.defaultPort),
+      username: Value(authType.isEmpty ? '' : _username.text.trim()),
+      authType: Value(authType),
+      keyId: Value(authType == 'key' ? _keyId : null),
+      groupId: Value(_groupId),
+      tags: Value(_tags.text.trim()),
+      protocol: Value(_protocol.id),
+      domain: Value(domain.isEmpty ? null : domain),
+      color: Value(_color),
+      notes: Value(_notes.text),
+    );
+    if (address.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _addressError = 'Enter the address of the server';
+          _saving = false;
+        });
       }
-      _markDirty();
+      return null;
+    }
+
+    String? password;
+    if (authType == 'password') {
+      try {
+        password = _savePassword ? await _encryptedPassword(typed) : null;
+      } catch (_) {
+        password = _savedPassword;
+      }
+    }
+    // It may have been deleted while the form was open.
+    if (_editing && await _db.findHostById(_id) == null) return null;
+    await _db.upsertHost(values.copyWith(encryptedPassword: Value(password)));
+    if (mounted) {
+      setState(() {
+        _saving = false;
+        _saved = _editing;
+      });
+    }
+    return _db.findHostById(_id);
+  }
+
+  Future<void> _saveNew() async {
+    if (await _save() != null && mounted) widget.onClose();
+  }
+
+  Future<void> _connect() async {
+    final typed = _password.text.trim();
+    var host = await _save();
+    if (host == null || !mounted) return;
+    // A typed password is used for this connection even if it isn't saved.
+    if (host.authType == 'password' && typed.isNotEmpty && !_savePassword) {
+      host = host.copyWith(
+        encryptedPassword: Value(await _vault.encrypt(typed)),
+      );
+      if (!mounted) return;
+    }
+    await connectSavedHost(context, ref, host);
+    if (mounted) widget.onClose();
+  }
+
+  Future<void> _delete() async {
+    if (_saveTimer?.isActive ?? false) await _save();
+    await widget.onDelete?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final group = _group;
+    final color = _color ?? group?.color;
+    return SidePanel(
+      tile: ColorTile(
+        icon: _host == null ? protocolIcon(_protocol) : hostIcon(_host),
+        shown: color == null ? null : Color(color),
+        value: _color,
+        noneLabel: group == null ? 'No color' : 'Same as the group',
+        onChanged: (value) => _set(() => _color = value),
+      ),
+      draft: _editing
+          ? null
+          : () => [
+              for (final controller in _controllers)
+                // It follows the protocol and the group.
+                if (controller != _port) controller.text,
+            ],
+      title: _host?.name ?? 'New host',
+      subtitle: _editing
+          ? 'Changes save on their own'
+          : 'Only the address is required',
+      status: SaveStatus(saving: _saving, saved: _saved),
+      onClose: widget.onClose,
+      footer: _editing
+          ? [
+              if (widget.onDelete != null)
+                PanelDeleteButton(tooltip: 'Delete host', onTap: _delete),
+              FilledButton.icon(
+                onPressed: _connect,
+                icon: const Icon(Icons.terminal, size: 17),
+                label: const Text('Connect'),
+              ),
+            ]
+          : [
+              OutlinedButton(
+                onPressed: widget.onClose,
+                child: const Text('Cancel'),
+              ),
+              FilledButton(onPressed: _saveNew, child: const Text('Save host')),
+            ],
+      children: [
+        PanelStep(
+          number: _editing ? null : 1,
+          title: 'Your server',
+          first: true,
+          children: [
+            AppTextField(
+              label: 'Address',
+              hint: '192.168.1.10',
+              helper: 'An IP address or a name like server.example.com',
+              controller: _address,
+              autofocus: !_editing && !isPhone(context),
+              errorText: _addressError,
+            ),
+            _gap,
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: AppTextField(
+                    label: 'Name',
+                    optional: true,
+                    hint: 'My web server',
+                    controller: _name,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: SelectField<String?>(
+                    label: 'Group',
+                    value: _groupId,
+                    options: [
+                      const SelectOption(null, 'No group'),
+                      for (final group in widget.groups)
+                        SelectOption(group.id, group.name),
+                    ],
+                    onChanged: _pickGroup,
+                  ),
+                ),
+              ],
+            ),
+            _gap,
+            SelectField<String>(
+              label: 'Connection',
+              value: _protocol.id,
+              options: _protocolOptions,
+              onChanged: (value) => _pickProtocol(HostProtocol.fromId(value)),
+            ),
+            if (_protocolNote(_protocol) case final note?) ...[
+              const SizedBox(height: 10),
+              Notice(
+                note,
+                kind: _protocol == HostProtocol.rdp
+                    ? PillKind.info
+                    : PillKind.warn,
+              ),
+            ],
+          ],
+        ),
+        PanelStep(
+          number: _editing ? null : 2,
+          title: 'Sign in',
+          children: _signIn(group),
+        ),
+        MoreOptions(
+          summary: 'Port, tags, notes',
+          children: [
+            AppTextField(
+              label: 'Port',
+              hint: '${_protocol.defaultPort}',
+              helper:
+                  '${protocolName(_protocol)} normally uses '
+                  '${_protocol.defaultPort}',
+              controller: _port,
+              keyboardType: TextInputType.number,
+              errorText: portError(_port.text),
+            ),
+            _gap,
+            AppTextField(
+              label: 'Tags',
+              hint: 'web, production',
+              helper: 'Words to find it by, separated with commas',
+              controller: _tags,
+            ),
+            _gap,
+            AppTextField(
+              label: 'Notes',
+              hint: 'Anything worth remembering',
+              controller: _notes,
+              minLines: 4,
+              maxLines: 10,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _signIn(Group? group) => [
+    if (groupHasSignIn(group) || !_ownSignIn) ...[
+      WayOption(
+        title: 'Same as the group',
+        note: _groupSignInNote(group),
+        selected: !_ownSignIn,
+        onTap: () => _set(() => _ownSignIn = false),
+      ),
+      const SizedBox(height: 8),
+      WayOption(
+        title: 'Only for this host',
+        note: 'Its own username and password or key',
+        selected: _ownSignIn,
+        onTap: () => _set(() => _ownSignIn = true),
+      ),
+      if (_ownSignIn) const SizedBox(height: 14),
+    ],
+    if (_ownSignIn) ...[
+      if (_protocol != HostProtocol.vnc) ...[
+        AppTextField(label: 'Username', hint: 'root', controller: _username),
+        _gap,
+      ],
+      if (_protocol == HostProtocol.rdp) ...[
+        AppTextField(
+          label: 'Domain',
+          optional: true,
+          hint: 'CORP',
+          controller: _domain,
+        ),
+        _gap,
+      ],
+      if (_protocol == HostProtocol.ssh) ...[
+        ChoiceRow(
+          options: _authOptions,
+          value: _authType,
+          onChanged: (value) => _set(() => _authType = value),
+        ),
+        _gap,
+      ],
+      if (_effectiveAuthType == 'key')
+        KeySelectField(
+          value: _keyId,
+          identities: widget.identities,
+          onChanged: (value) => _set(() => _keyId = value),
+        )
+      else ...[
+        AppTextField(
+          label: 'Password',
+          hint: _hasSavedPassword && _savePassword
+              ? 'Saved. Type here to replace it'
+              : 'Leave blank to ask every time',
+          controller: _password,
+          secret: true,
+        ),
+        if (_editing) ...[
+          const SizedBox(height: 4),
+          CheckRow(
+            label: 'Save password with host',
+            value: _savePassword,
+            onChanged: (value) => _set(() => _savePassword = value),
+          ),
+        ],
+      ],
+    ],
+  ];
+
+  String _groupSignInNote(Group? group) {
+    if (!groupHasSignIn(group)) {
+      return 'The group has no sign-in, so you will be asked';
+    }
+    final key = widget.identities
+        .where((identity) => identity.id == group!.keyId)
+        .firstOrNull;
+    return [
+      if ((group!.username ?? '').isNotEmpty) group.username!,
+      group.authType == 'key' ? 'key "${key?.name ?? 'missing'}"' : 'password',
+    ].join(', ');
+  }
+}
+
+String? _protocolNote(HostProtocol protocol) => switch (protocol) {
+  HostProtocol.ssh => null,
+  HostProtocol.telnet =>
+    'Telnet is not encrypted. Others on the network can read what you type, '
+        'including the password.',
+  HostProtocol.vnc =>
+    'VNC only protects the password weakly. Use it on your own network or '
+        'through a tunnel.',
+  HostProtocol.rdp =>
+    'The connection is encrypted. Check the certificate of the server when '
+        'you are asked.',
+};
+
+/// The form for a group: its name and color, and what its hosts share.
+class GroupPanel extends ConsumerStatefulWidget {
+  const GroupPanel({
+    super.key,
+    this.group,
+    this.hosts = const [],
+    required this.identities,
+    required this.onClose,
+    this.onDelete,
+  });
+
+  final Group? group;
+  final List<Host> hosts;
+  final List<Identity> identities;
+  final VoidCallback onClose;
+  final Future<void> Function()? onDelete;
+
+  @override
+  ConsumerState<GroupPanel> createState() => _GroupPanelState();
+}
+
+class _GroupPanelState extends ConsumerState<GroupPanel> {
+  late final Group? _group = widget.group;
+  late final _name = TextEditingController(text: _group?.name);
+  late final _username = TextEditingController(text: _group?.username);
+  final _password = TextEditingController();
+  late final _port = TextEditingController(text: _group?.port?.toString());
+  late final _domain = TextEditingController(text: _group?.domain);
+
+  late int? _color = _group?.color;
+  late bool _shared = groupHasSignIn(_group);
+  late String _authType = _group?.authType == 'key' ? 'key' : 'password';
+  late String? _keyId = _group?.keyId;
+  late HostProtocol? _protocol = _group?.protocol == null
+      ? null
+      : HostProtocol.fromId(_group!.protocol);
+  bool _savePassword = true;
+  bool _hasSavedPassword = false;
+  String? _nameError;
+  String? _keyError;
+
+  bool get _editing => _group != null;
+
+  @override
+  void initState() {
+    super.initState();
+    _hasPassword(ref.read(vaultProvider), _group?.encryptedPassword).then((
+      value,
+    ) {
+      if (mounted && value) setState(() => _hasSavedPassword = true);
     });
   }
 
-  /// Whether to tell the user that a password is stored. Hosts that were
-  /// created without one have an encrypted empty string instead.
-  bool _hasSavedPassword = false;
-
-  Future<void> _checkSavedPassword(String encrypted) async {
-    try {
-      final password = await ref.read(vaultProvider).decrypt(encrypted);
-      if (mounted && password.isNotEmpty) {
-        setState(() => _hasSavedPassword = true);
-      }
-    } catch (_) {}
+  @override
+  void dispose() {
+    for (final controller in [_name, _username, _password, _port, _domain]) {
+      controller.dispose();
+    }
+    super.dispose();
   }
 
-  /// The password to store for the current form contents. A blank field keeps
-  /// the password that was already saved: it is never shown in the form.
-  Future<String?> _encryptedPasswordForSave() async {
-    if (_effectiveAuthType != 'password') return null;
-    final password = _password.text.trim();
-    if (password.isEmpty) {
-      if (!_savePassword) return null;
-      if (_isEditing) return _savedPassword;
+  void _pickProtocol(HostProtocol? next) => setState(() {
+    final port = _port.text.trim();
+    if (port.isEmpty || port == '${_protocol?.defaultPort}') {
+      _port.text = '${next?.defaultPort ?? ''}';
     }
-    try {
-      return await ref.read(vaultProvider).encrypt(password);
-    } catch (_) {
-      return _savedPassword;
-    }
-  }
+    _protocol = next;
+  });
 
-  Future<void> _saveNow() async {
-    _saveTimer?.cancel();
-    final db = ref.read(appDatabaseProvider);
-    final authType = _effectiveAuthType;
-    final encryptedPassword = _savePassword
-        ? await _encryptedPasswordForSave()
-        : null;
-
-    final effectiveName = _name.text.trim().isEmpty
-        ? _address.text.trim()
-        : _name.text.trim();
-    final address = _address.text.trim();
-
-    if (effectiveName.isEmpty && address.isEmpty) {
-      if (mounted) {
-        setState(() {
-          _saving = false;
-          _justSaved = false;
-        });
-      }
+  Future<void> _save() async {
+    final name = _name.text.trim();
+    final username = _username.text.trim();
+    final useKey = _shared && _authType == 'key';
+    setState(() {
+      _nameError = name.isEmpty ? 'Give the group a name' : null;
+      _keyError = useKey && _keyId == null ? 'Choose a key' : null;
+    });
+    if (_nameError != null ||
+        _keyError != null ||
+        portError(_port.text) != null) {
       return;
     }
 
-    await db.upsertHost(
-      HostsCompanion(
-        id: drift.Value(_draftId),
-        workspaceId: _isEditing
-            ? const drift.Value.absent()
-            : drift.Value(_workspaceId),
-        name: drift.Value(effectiveName),
-        address: drift.Value(address),
-        port: drift.Value(int.tryParse(_port.text) ?? _protocol.defaultPort),
-        username: drift.Value(authType.isEmpty ? '' : _username.text.trim()),
-        authType: drift.Value(authType),
-        keyId: drift.Value(
-          _protocol == HostProtocol.ssh && authType == 'key' ? _keyId : null,
-        ),
-        encryptedPassword: drift.Value(encryptedPassword),
-        groupId: drift.Value(_groupId),
-        tags: drift.Value(_tags.text.trim()),
-        protocol: drift.Value(_protocol.id),
-        domain: drift.Value(_domainForSave),
-      ),
-    );
-
-    if (!mounted) return;
-    setState(() {
-      _saving = false;
-      _justSaved = true;
-    });
-  }
-
-  Future<void> _saveAndConnect() async {
-    await _saveNow();
-    if (!mounted) return;
-    final address = _address.text.trim();
-    final effectiveName = _name.text.trim().isEmpty
-        ? address
-        : _name.text.trim();
-    if (address.isEmpty) return;
-
-    final authType = _effectiveAuthType;
-    // A typed password is used for this connection even if it isn't saved.
-    final encryptedPassword = await _encryptedPasswordForSave();
-
-    if (!mounted) return;
-
-    await connectSavedHost(
-      context,
-      ref,
-      Host(
-        id: _draftId,
-        name: effectiveName,
-        address: address,
-        port: int.tryParse(_port.text) ?? _protocol.defaultPort,
-        username: authType.isEmpty ? '' : _username.text.trim(),
-        authType: authType,
-        keyId: _protocol == HostProtocol.ssh && authType == 'key'
-            ? _keyId
-            : null,
-        encryptedPassword: encryptedPassword,
-        groupId: _groupId,
-        tags: _tags.text.trim(),
-        favorite: widget.host?.favorite ?? false,
-        notes: widget.host?.notes ?? '',
-        lastConnected: widget.host?.lastConnected,
-        os: widget.host?.os,
-        protocol: _protocol.id,
-        domain: _domainForSave,
-      ),
-    );
-    if (mounted) widget.onSaved();
-  }
-
-  Future<void> _applyGroupDefaults() async {
-    if (_groupId == null) return;
-    Group? group;
-    for (final g in widget.groups) {
-      if (g.id == _groupId) {
-        group = g;
-        break;
+    String? password;
+    if (_shared && _authType == 'password') {
+      final typed = _password.text.trim();
+      if (typed.isNotEmpty) {
+        password = await ref.read(vaultProvider).encrypt(typed);
+      } else if (_savePassword) {
+        password = _group?.encryptedPassword;
       }
+      if (!mounted) return;
     }
-    if (group == null) return;
-
-    if (group.username != null && group.username!.isNotEmpty) {
-      _username.text = group.username!;
-    }
-    final authType = (group.authType == null || group.authType!.isEmpty)
-        ? 'password'
-        : group.authType!;
-    _authType = authType;
-    if (authType == 'key') _keyId = group.keyId;
-
-    final groupProtocol = group.protocol == null
-        ? null
-        : HostProtocol.fromId(group.protocol!);
-    if (groupProtocol != null || group.port != null) {
-      _protocol = groupProtocol ?? _protocol;
-      _port.text = (group.port ?? _protocol.defaultPort).toString();
-      if (_protocol == HostProtocol.rdp && group.domain != null) {
-        _domain.text = group.domain!;
-      }
-    }
-
-    if (authType == 'password' && group.encryptedPassword != null) {
-      try {
-        final password = await ref
-            .read(vaultProvider)
-            .decrypt(group.encryptedPassword!);
-        if (mounted) setState(() => _password.text = password);
-      } catch (_) {}
-    }
+    final domain = _protocol == HostProtocol.rdp ? _domain.text.trim() : '';
+    await ref
+        .read(appDatabaseProvider)
+        .upsertGroup(
+          GroupsCompanion(
+            id: Value(_group?.id ?? const Uuid().v4()),
+            workspaceId: _editing
+                ? const Value.absent()
+                : Value(ref.read(activeWorkspaceIdProvider)),
+            name: Value(name),
+            color: Value(_color),
+            username: Value(_shared && username.isNotEmpty ? username : null),
+            authType: Value(_shared ? _authType : null),
+            keyId: Value(useKey ? _keyId : null),
+            encryptedPassword: Value(password),
+            protocol: Value(_protocol?.id),
+            port: Value(int.tryParse(_port.text.trim())),
+            domain: Value(domain.isEmpty ? null : domain),
+          ),
+        );
+    if (mounted) widget.onClose();
   }
-
-  Widget _passwordField() => TextFormField(
-    controller: _password,
-    obscureText: !_showPassword,
-    decoration: InputDecoration(
-      labelText: 'Password',
-      hintText: _hasSavedPassword && _savePassword
-          ? 'Saved — leave blank to keep'
-          : null,
-      floatingLabelBehavior: _hasSavedPassword && _savePassword
-          ? FloatingLabelBehavior.always
-          : null,
-      suffixIcon: IconButton(
-        tooltip: _showPassword ? 'Hide password' : 'Show password',
-        icon: Icon(
-          _showPassword
-              ? Icons.visibility_off_outlined
-              : Icons.visibility_outlined,
-          size: 16,
-        ),
-        onPressed: () => setState(() => _showPassword = !_showPassword),
-      ),
-    ),
-  );
-
-  Widget _savePasswordTile() => Material(
-    type: MaterialType.transparency,
-    child: CheckboxListTile(
-      value: _savePassword,
-      onChanged: (v) => setState(() {
-        _savePassword = v ?? true;
-        _markDirty();
-      }),
-      title: const Text('Save password with host'),
-      contentPadding: EdgeInsets.zero,
-      dense: true,
-      controlAffinity: ListTileControlAffinity.leading,
-    ),
-  );
 
   @override
   Widget build(BuildContext context) {
-    return _PanelScaffold(
-      child: Form(
-        key: _formKey,
-        child: Column(
+    final inside = widget.hosts.where((host) => host.groupId == _group?.id);
+    final using = inside.where((host) => host.authType.isEmpty).length;
+    return SidePanel(
+      tile: ColorTile(
+        icon: Icons.folder_outlined,
+        shown: _color == null ? AppColors.folder : Color(_color!),
+        value: _color,
+        noneLabel: 'No color',
+        onChanged: (value) => setState(() => _color = value),
+      ),
+      draft: () => [
+        for (final controller in [_name, _username, _password, _port, _domain])
+          controller.text,
+        _color,
+        _shared,
+        _authType,
+        _keyId,
+        _protocol,
+        _savePassword,
+      ],
+      title: _group?.name ?? 'New group',
+      subtitle: _editing
+          ? plural(inside.length, 'host')
+          : 'Keeps hosts that belong together in one place',
+      onClose: widget.onClose,
+      footer: [
+        if (_editing && widget.onDelete != null)
+          PanelDeleteButton(tooltip: 'Delete group', onTap: widget.onDelete)
+        else
+          OutlinedButton(
+            onPressed: widget.onClose,
+            child: const Text('Cancel'),
+          ),
+        FilledButton(
+          onPressed: _save,
+          child: Text(_editing ? 'Save' : 'Create group'),
+        ),
+      ],
+      children: [
+        PanelStep(
+          first: true,
           children: [
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          _isEditing ? 'Edit host' : 'New host',
-                          style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      if (_saving)
-                        const Padding(
-                          padding: EdgeInsets.only(right: 6),
-                          child: SizedBox(
-                            width: 13,
-                            height: 13,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                        )
-                      else if (_justSaved)
-                        _SaveStatusLabel(
-                          icon: Icons.check_circle_outline,
-                          label: 'Saved',
-                          color: AppColors.accent,
-                        ),
-                      IconButton(
-                        tooltip: 'Close',
-                        icon: const Icon(Icons.close, size: 20),
-                        onPressed: widget.onSaved,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  _SectionCard(
-                    icon: Icons.lan_outlined,
-                    title: 'ADDRESS',
-                    children: [
-                      TextFormField(
-                        controller: _address,
-                        decoration: const InputDecoration(
-                          labelText: 'Address',
-                          hintText: 'e.g. 192.168.1.10 or host.example.com',
-                        ),
-                        validator: (v) => (v == null || v.trim().isEmpty)
-                            ? 'Address is required'
-                            : null,
-                      ),
-                      const SizedBox(height: 10),
-                      TextFormField(
-                        controller: _port,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'Port'),
-                      ),
-                    ],
-                  ),
-                  _SectionCard(
-                    icon: Icons.folder_outlined,
-                    title: 'GENERAL',
-                    children: [
-                      TextFormField(
-                        controller: _name,
-                        decoration: const InputDecoration(
-                          labelText: 'Name',
-                          hintText: 'Leave blank to use the address',
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      SelectField<String?>(
-                        value: _groupId,
-                        label: 'Group',
-                        icon: Icons.folder_outlined,
-                        searchable: widget.groups.length >= 8,
-                        options: [
-                          const SelectOption<String?>(null, 'Ungrouped'),
-                          for (final group in widget.groups)
-                            SelectOption<String?>(group.id, group.name),
-                        ],
-                        onChanged: (v) => setState(() {
-                          _groupId = v;
-                          _markDirty();
-                        }),
-                      ),
-                      const SizedBox(height: 10),
-                      TextFormField(
-                        controller: _tags,
-                        decoration: const InputDecoration(
-                          labelText: 'Tags (comma separated)',
-                        ),
-                      ),
-                    ],
-                  ),
-                  _SectionCard(
-                    icon: Icons.lock_outline,
-                    title: 'CONNECTION',
-                    children: [
-                      SelectField<String>(
-                        value: _protocol.id,
-                        label: 'Protocol',
-                        icon: Icons.swap_horiz,
-                        options: const [
-                          SelectOption('ssh', 'SSH'),
-                          SelectOption('telnet', 'Telnet'),
-                          SelectOption('rdp', 'Remote desktop (RDP)'),
-                          SelectOption('vnc', 'VNC'),
-                        ],
-                        onChanged: (v) {
-                          if (v == null) return;
-                          _onProtocolChanged(HostProtocol.fromId(v));
-                        },
-                      ),
-                      const SizedBox(height: 12),
-                      if (_protocol != HostProtocol.vnc) ...[
-                        TextFormField(
-                          controller: _username,
-                          decoration: const InputDecoration(
-                            labelText: 'Username',
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                      ],
-                      if (_protocol == HostProtocol.rdp) ...[
-                        TextFormField(
-                          controller: _domain,
-                          decoration: const InputDecoration(
-                            labelText: 'Domain (optional)',
-                            hintText: 'e.g. CORP',
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                      ],
-                      if (_protocol == HostProtocol.ssh) ...[
-                        _AuthSegmented(
-                          options: const [
-                            (
-                              value: 'password',
-                              label: 'Password',
-                              icon: Icons.key_outlined,
-                            ),
-                            (
-                              value: 'key',
-                              label: 'Key',
-                              icon: Icons.vpn_key_outlined,
-                            ),
-                          ],
-                          selected: _authType,
-                          onChanged: (v) => setState(() {
-                            _authType = v;
-                            _markDirty();
-                          }),
-                          showInherit: false,
-                        ),
-                        const SizedBox(height: 12),
-                        if (_authType.isEmpty) ...[
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: AppColors.accentMuted,
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: AppColors.accentBorder),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.folder_copy_outlined,
-                                  size: 15,
-                                  color: AppColors.accent,
-                                ),
-                                SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    'Uses the group credentials. If the group '
-                                    'has none, you will be asked when '
-                                    'connecting.',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      height: 1.4,
-                                      color: AppColors.textSecondary,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ] else if (_authType == 'password') ...[
-                          _passwordField(),
-                          if (_isEditing) _savePasswordTile(),
-                        ] else ...[
-                          KeySelectField(
-                            key: ValueKey('key-$_keyId'),
-                            value: _keyId,
-                            identities: widget.identities,
-                            onChanged: (v) => setState(() {
-                              _keyId = v;
-                              _markDirty();
-                            }),
-                            validator: (v) => _authType == 'key' && v == null
-                                ? 'Select a key'
-                                : null,
-                          ),
-                          if (widget.identities.isEmpty)
-                            const Padding(
-                              padding: EdgeInsets.only(top: 8),
-                              child: Text(
-                                'No keys imported yet. Add one in the Keys '
-                                'section.',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: AppColors.warning,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ] else ...[
-                        _passwordField(),
-                        if (_isEditing) _savePasswordTile(),
-                      ],
-                      if (!_protocol.isEncrypted) ...[
-                        const SizedBox(height: 12),
-                        _InsecureProtocolNotice(protocol: _protocol),
-                      ],
-                    ],
+            AppTextField(
+              label: 'Name',
+              hint: 'Customer servers',
+              controller: _name,
+              autofocus: !_editing && !isPhone(context),
+              errorText: _nameError,
+              onChanged: (_) => setState(() => _nameError = null),
+            ),
+          ],
+        ),
+        PanelStep(
+          children: [
+            SwitchRow(
+              title: 'Shared sign-in',
+              subtitle:
+                  'Hosts in this group use it, unless they have their own',
+              value: _shared,
+              onChanged: (value) => setState(() => _shared = value),
+            ),
+            if (_shared) ...[
+              const SizedBox(height: 14),
+              AppTextField(
+                label: 'Username',
+                hint: 'root',
+                controller: _username,
+              ),
+              _gap,
+              ChoiceRow(
+                options: _authOptions,
+                value: _authType,
+                onChanged: (value) => setState(() => _authType = value),
+              ),
+              _gap,
+              if (_authType == 'key') ...[
+                KeySelectField(
+                  value: _keyId,
+                  identities: widget.identities,
+                  onChanged: (value) => setState(() {
+                    _keyId = value;
+                    _keyError = null;
+                  }),
+                ),
+                if (_keyError != null) ...[
+                  const SizedBox(height: 5),
+                  NoteText(_keyError!, color: AppColors.danger),
+                ],
+              ] else ...[
+                AppTextField(
+                  label: 'Password',
+                  hint: _hasSavedPassword && _savePassword
+                      ? 'Saved. Type here to replace it'
+                      : 'Leave blank to ask every time',
+                  controller: _password,
+                  secret: true,
+                ),
+                if (_hasSavedPassword) ...[
+                  const SizedBox(height: 4),
+                  CheckRow(
+                    label: 'Keep the saved password',
+                    value: _savePassword,
+                    onChanged: (value) => setState(() => _savePassword = value),
                   ),
                 ],
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-              decoration: BoxDecoration(
-                color: AppColors.surfaceAlt,
-                border: Border(top: BorderSide(color: AppColors.border)),
-              ),
-              child: FilledButton.icon(
-                onPressed: _saveAndConnect,
-                icon: const Icon(Icons.play_arrow, size: 16),
-                label: const Text('Connect'),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(40),
+              ],
+              if (inside.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                NoteText(
+                  'Used by $using of ${plural(inside.length, 'host')} in this '
+                  'group.',
                 ),
-              ),
-            ),
+              ],
+            ],
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _AuthSegmented extends StatelessWidget {
-  final List<({String value, String label, IconData icon})> options;
-  final String selected;
-  final ValueChanged<String> onChanged;
-  final bool showInherit;
-
-  const _AuthSegmented({
-    required this.options,
-    required this.selected,
-    required this.onChanged,
-    required this.showInherit,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final visible = showInherit
-        ? options
-        : options.where((o) => o.value != '').toList();
-    return Container(
-      height: 34,
-      padding: const EdgeInsets.all(2),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceAlt,
-        borderRadius: BorderRadius.circular(7),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (var i = 0; i < visible.length; i++) ...[
-            if (i > 0) const SizedBox(width: 2),
-            Expanded(
-              child: _SegmentOption(
-                label: visible[i].label,
-                icon: visible[i].icon,
-                selected: selected == visible[i].value,
-                onTap: () => onChanged(visible[i].value),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _SegmentOption extends StatelessWidget {
-  final String label;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _SegmentOption({
-    required this.label,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(5),
-      child: Container(
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: selected ? AppColors.accent : Colors.transparent,
-          borderRadius: BorderRadius.circular(5),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
+        MoreOptions(
+          summary: 'What new hosts in this group start with',
+          open: _protocol != null || _group?.port != null,
           children: [
-            Icon(
-              icon,
-              size: 13,
-              color: selected
-                  ? const Color(0xFF0B1220)
-                  : AppColors.textSecondary,
-            ),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                color: selected
-                    ? const Color(0xFF0B1220)
-                    : AppColors.textSecondary,
+            SelectField<String?>(
+              label: 'Connection',
+              value: _protocol?.id,
+              options: const [
+                SelectOption<String?>(null, 'Not set'),
+                ..._protocolOptions,
+              ],
+              onChanged: (value) => _pickProtocol(
+                value == null ? null : HostProtocol.fromId(value),
               ),
             ),
+            _gap,
+            AppTextField(
+              label: 'Port',
+              hint: '${_protocol?.defaultPort ?? 22}',
+              controller: _port,
+              keyboardType: TextInputType.number,
+              errorText: portError(_port.text),
+              onChanged: (_) => setState(() {}),
+            ),
+            if (_protocol == HostProtocol.rdp) ...[
+              _gap,
+              AppTextField(
+                label: 'Domain',
+                optional: true,
+                hint: 'CORP',
+                controller: _domain,
+              ),
+            ],
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _InsecureProtocolNotice extends StatelessWidget {
-  final HostProtocol protocol;
-
-  const _InsecureProtocolNotice({required this.protocol});
-
-  @override
-  Widget build(BuildContext context) {
-    final text = switch (protocol) {
-      HostProtocol.telnet =>
-        'Telnet is unencrypted. Credentials and session data are sent in '
-            'plaintext.',
-      HostProtocol.vnc =>
-        'VNC authentication is weak. Prefer an SSH tunnel where possible.',
-      HostProtocol.rdp =>
-        'RDP encrypts the session. Verify the server certificate when '
-            'prompted.',
-      HostProtocol.ssh => '',
-    };
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: AppColors.warning.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: AppColors.warning.withValues(alpha: 0.35)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Icon(
-            Icons.warning_amber_rounded,
-            size: 16,
-            color: AppColors.warning,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              text,
-              style: TextStyle(
-                fontSize: 12,
-                height: 1.4,
-                color: AppColors.textSecondary,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _GroupFormPanel extends ConsumerStatefulWidget {
-  final Group? group;
-  final List<Identity> identities;
-  final VoidCallback onSaved;
-
-  const _GroupFormPanel({
-    required this.group,
-    required this.identities,
-    required this.onSaved,
-  });
-
-  @override
-  ConsumerState<_GroupFormPanel> createState() => _GroupFormPanelState();
-}
-
-class _GroupFormPanelState extends ConsumerState<_GroupFormPanel> {
-  final _formKey = GlobalKey<FormState>();
-
-  late final TextEditingController _name;
-  late final TextEditingController _username;
-  late final TextEditingController _password;
-  late final TextEditingController _port;
-  late final TextEditingController _domain;
-
-  late String _authType;
-  String? _keyId;
-  HostProtocol? _protocol;
-  bool _showPassword = false;
-
-  bool get _isEditing => widget.group != null;
-
-  @override
-  void initState() {
-    super.initState();
-    final group = widget.group;
-    final sw = Stopwatch()..start();
-    writeDebugLog('editor: group form initState editing=${group != null}');
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      writeDebugLog('editor: group form built in ${sw.elapsedMilliseconds}ms');
-    });
-    _name = TextEditingController(text: group?.name ?? '');
-    _username = TextEditingController(text: group?.username ?? '');
-    _password = TextEditingController();
-    _authType = group?.authType ?? 'password';
-    _keyId = group?.keyId;
-    _protocol = group?.protocol == null
-        ? null
-        : HostProtocol.fromId(group!.protocol!);
-    _port = TextEditingController(
-      text: group?.port?.toString() ??
-          _protocol?.defaultPort.toString() ??
-          '',
-    );
-    _domain = TextEditingController(text: group?.domain ?? '');
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _username.dispose();
-    _password.dispose();
-    _port.dispose();
-    _domain.dispose();
-    super.dispose();
-  }
-
-  void _onGroupProtocolChanged(HostProtocol? next) {
-    final prevDefault = _protocol?.defaultPort;
-    setState(() {
-      _protocol = next;
-      if (next != null &&
-          (int.tryParse(_port.text.trim()) == prevDefault ||
-              _port.text.trim().isEmpty)) {
-        _port.text = next.defaultPort.toString();
-      }
-    });
-  }
-
-  String? get _domainForSave {
-    if (_protocol != HostProtocol.rdp) return null;
-    final d = _domain.text.trim();
-    return d.isEmpty ? null : d;
-  }
-
-  Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) return;
-
-    final db = ref.read(appDatabaseProvider);
-    final vault = ref.read(vaultProvider);
-
-    String? encryptedPassword;
-    if (_authType == 'password') {
-      final password = _password.text.trim();
-      if (password.isNotEmpty) {
-        encryptedPassword = await vault.encrypt(password);
-      } else if (widget.group?.encryptedPassword != null) {
-        encryptedPassword = widget.group!.encryptedPassword;
-      }
-    }
-
-    await db.upsertGroup(
-      GroupsCompanion(
-        id: drift.Value(widget.group?.id ?? const Uuid().v4()),
-        workspaceId: _isEditing
-            ? const drift.Value.absent()
-            : drift.Value(ref.read(activeWorkspaceIdProvider)),
-        name: drift.Value(_name.text.trim()),
-        username: drift.Value(
-          _username.text.trim().isEmpty ? null : _username.text.trim(),
-        ),
-        authType: drift.Value(_authType),
-        keyId: drift.Value(_authType == 'key' ? _keyId : null),
-        encryptedPassword: drift.Value(encryptedPassword),
-        protocol: drift.Value(_protocol?.id),
-        port: drift.Value(int.tryParse(_port.text.trim())),
-        domain: drift.Value(_domainForSave),
-      ),
-    );
-
-    if (!mounted) return;
-    widget.onSaved();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return _PanelScaffold(
-      child: Form(
-        key: _formKey,
-        child: Column(
-          children: [
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          _isEditing ? 'Edit group' : 'New group',
-                          style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Close',
-                        icon: const Icon(Icons.close, size: 20),
-                        onPressed: widget.onSaved,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  _SectionCard(
-                    icon: Icons.folder_outlined,
-                    title: 'GENERAL',
-                    children: [
-                      TextFormField(
-                        controller: _name,
-                        decoration: const InputDecoration(
-                          labelText: 'Group name',
-                        ),
-                        validator: (v) => (v == null || v.trim().isEmpty)
-                            ? 'Name is required'
-                            : null,
-                      ),
-                    ],
-                  ),
-                  _SectionCard(
-                    icon: Icons.lan_outlined,
-                    title: 'CONNECTION',
-                    children: [
-                      Text(
-                        'Defaults applied to new hosts created in this group.',
-                        style: TextStyle(
-                          fontSize: 12,
-                          height: 1.4,
-                          color: AppColors.textFaint,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      SelectField<String?>(
-                        value: _protocol?.id,
-                        label: 'Protocol',
-                        icon: Icons.swap_horiz,
-                        options: const [
-                          SelectOption<String?>(null, 'Not set'),
-                          SelectOption<String?>('ssh', 'SSH'),
-                          SelectOption<String?>('telnet', 'Telnet'),
-                          SelectOption<String?>('rdp', 'Remote desktop (RDP)'),
-                          SelectOption<String?>('vnc', 'VNC'),
-                        ],
-                        onChanged: (v) => _onGroupProtocolChanged(
-                          v == null ? null : HostProtocol.fromId(v),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextFormField(
-                        controller: _port,
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(
-                          labelText: 'Port',
-                          hintText: _protocol == null
-                              ? 'e.g. 22'
-                              : '${_protocol!.defaultPort}',
-                        ),
-                        validator: (v) {
-                          final text = v?.trim() ?? '';
-                          if (text.isEmpty) return null;
-                          final port = int.tryParse(text);
-                          if (port == null || port < 1 || port > 65535) {
-                            return 'Enter a port between 1 and 65535';
-                          }
-                          return null;
-                        },
-                      ),
-                      if (_protocol == HostProtocol.rdp) ...[
-                        const SizedBox(height: 12),
-                        TextFormField(
-                          controller: _domain,
-                          decoration: const InputDecoration(
-                            labelText: 'Domain (optional)',
-                            hintText: 'e.g. CORP',
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  _SectionCard(
-                    icon: Icons.lock_outline,
-                    title: 'GROUP CREDENTIALS',
-                    children: [
-                      Text(
-                        'Used by hosts that do not define their own '
-                        'credentials.',
-                        style: TextStyle(
-                          fontSize: 12,
-                          height: 1.4,
-                          color: AppColors.textFaint,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextFormField(
-                        controller: _username,
-                        decoration: const InputDecoration(
-                          labelText: 'Username',
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      _AuthSegmented(
-                        options: const [
-                          (
-                            value: 'password',
-                            label: 'Password',
-                            icon: Icons.key_outlined,
-                          ),
-                          (
-                            value: 'key',
-                            label: 'Key',
-                            icon: Icons.vpn_key_outlined,
-                          ),
-                        ],
-                        selected: _authType,
-                        onChanged: (v) => setState(() => _authType = v),
-                        showInherit: false,
-                      ),
-                      const SizedBox(height: 12),
-                      if (_authType == 'password')
-                        TextFormField(
-                          controller: _password,
-                          obscureText: !_showPassword,
-                          decoration: InputDecoration(
-                            labelText: _isEditing
-                                ? 'Password (leave blank to keep)'
-                                : 'Password',
-                            suffixIcon: IconButton(
-                              tooltip: _showPassword
-                                  ? 'Hide password'
-                                  : 'Show password',
-                              icon: Icon(
-                                _showPassword
-                                    ? Icons.visibility_off_outlined
-                                    : Icons.visibility_outlined,
-                                size: 16,
-                              ),
-                              onPressed: () => setState(
-                                () => _showPassword = !_showPassword,
-                              ),
-                            ),
-                          ),
-                        )
-                      else
-                        KeySelectField(
-                          key: ValueKey('gkey-$_keyId'),
-                          value: _keyId,
-                          identities: widget.identities,
-                          onChanged: (v) => setState(() => _keyId = v),
-                          validator: (v) => v == null ? 'Select a key' : null,
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-              decoration: BoxDecoration(
-                color: AppColors.surfaceAlt,
-                border: Border(top: BorderSide(color: AppColors.border)),
-              ),
-              child: FilledButton.icon(
-                onPressed: _save,
-                icon: const Icon(Icons.check, size: 16),
-                label: const Text('Save group'),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(40),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+      ],
     );
   }
 }

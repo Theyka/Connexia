@@ -12,6 +12,8 @@ import 'app.dart';
 import 'core/debug_log.dart';
 import 'ui/state/providers.dart';
 import 'ui/state/rust_engine.dart';
+import 'ui/state/ui_prefs.dart';
+import 'ui/theme/app_colors.dart';
 
 void _setupErrorLogging() {
   final log = CappedLogFile(
@@ -49,6 +51,14 @@ Future<void> main() async {
 
   _setupErrorLogging();
 
+  try {
+    // Before the first frame, so the app doesn't start in the wrong theme.
+    await container
+        .read(uiPrefsProvider)
+        .load()
+        .timeout(const Duration(seconds: 3));
+  } catch (_) {}
+
   final isDesktop = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
 
   if (isDesktop) {
@@ -61,7 +71,10 @@ Future<void> main() async {
       center: true,
       title: 'Connexia',
       titleBarStyle: TitleBarStyle.hidden,
-      backgroundColor: const Color(0xFF0B0C10),
+      backgroundColor:
+          container.read(uiPrefsProvider).themeMode == ThemeMode.light
+          ? AppPalette.light.canvas
+          : AppPalette.dark.canvas,
     );
 
     final sizeFuture = db.getSetting('windowSize');

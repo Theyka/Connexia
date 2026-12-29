@@ -82,6 +82,7 @@ class TerminalSession extends ChangeNotifier {
     _connectCancel = null;
     if (cancel != null && !cancel.isCompleted) cancel.complete();
   }
+
   SSHClient? client;
   SSHSession? shell;
   TelnetConnection? telnet;

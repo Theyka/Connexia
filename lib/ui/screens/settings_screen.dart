@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,438 +7,356 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/shortcuts.dart';
 import '../../core/terminal/themes.dart';
 import '../../core/update/app_version.dart';
+import '../state/nav.dart';
 import '../state/providers.dart';
 import '../state/settings_controller.dart';
+import '../state/ui_prefs.dart';
 import '../theme/app_colors.dart';
 import '../widgets/account_settings_panel.dart';
 import '../widgets/database_settings_panel.dart';
+import '../widgets/kit.dart';
+import '../widgets/logo.dart';
+import '../widgets/settings_box.dart';
+import '../widgets/side_panel.dart';
 import '../widgets/update_dialog.dart';
 
-class SettingsScreen extends ConsumerStatefulWidget {
+const _title = 'Settings';
+const _sub = 'Changes save on their own';
+
+class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
   @override
-  ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
-}
+  Widget build(BuildContext context, WidgetRef ref) {
+    final page = ref.watch(settingsPageProvider);
+    void open(SettingsPage page) =>
+        ref.read(settingsPageProvider.notifier).state = page;
 
-class _SettingsScreenState extends ConsumerState<SettingsScreen> {
-  int _category = 0;
-
-  static const _categories = [
-    (Icons.cloud_outlined, 'Account'),
-    (Icons.terminal, 'Terminal'),
-    (Icons.keyboard_outlined, 'Shortcuts'),
-    (Icons.storage_outlined, 'Database'),
-    (Icons.info_outline, 'About'),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    final controller = ref.watch(settingsControllerProvider);
-    final settings = controller.settings;
-
-    final categories = _categories.map((c) => c.$2).toList();
-    final width = MediaQuery.sizeOf(context).width;
-    final useRail = width >= 760;
-
-    final content = switch (_category) {
-      0 => _buildAccount(),
-      1 => _buildTerminal(context, ref, controller, settings),
-      2 => _buildShortcuts(context, ref, controller, settings),
-      3 => _buildDatabase(),
-      _ => _buildAbout(),
+    final content = switch (page) {
+      SettingsPage.account => const AccountSettingsPanel(),
+      SettingsPage.appearance => const _AppearanceSettings(),
+      SettingsPage.terminal => const _TerminalSettings(),
+      SettingsPage.shortcuts => const _ShortcutSettings(),
+      SettingsPage.data => const DatabaseSettingsPanel(),
+      SettingsPage.about => const _About(),
     };
 
-    if (!useRail) {
-      return Column(
-        children: [
-          SizedBox(
-            height: 44,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              children: [
-                for (var i = 0; i < categories.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 8),
-                  _CategoryChip(
-                    label: categories[i],
-                    selected: _category == i,
-                    onTap: () => setState(() => _category = i),
-                  ),
-                ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 720) {
+          return AppPage(
+            key: ValueKey(page),
+            title: _title,
+            sub: _sub,
+            filters: FilterChips(
+              options: [
+                for (final page in SettingsPage.values) (page, page.label),
               ],
+              value: page,
+              onChanged: open,
             ),
-          ),
-          const Divider(height: 1),
-          Expanded(child: content),
-        ],
-      );
-    }
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Container(
-          width: 208,
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            border: Border(right: BorderSide(color: AppColors.border)),
-          ),
-          padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (var i = 0; i < _categories.length; i++) ...[
-                if (i > 0) const SizedBox(height: 6),
-                _CategoryButton(
-                  icon: _categories[i].$1,
-                  label: _categories[i].$2,
-                  selected: _category == i,
-                  onTap: () => setState(() => _category = i),
-                ),
-              ],
-            ],
-          ),
-        ),
-        const VerticalDivider(width: 1),
-        Expanded(child: content),
-      ],
-    );
-  }
-
-  Widget _buildAccount() {
-    return const AccountSettingsPanel();
-  }
-
-  Widget _buildTerminal(
-    BuildContext context,
-    WidgetRef ref,
-    SettingsController controller,
-    AppSettings settings,
-  ) {
-    return ListView(
-      padding: const EdgeInsets.all(24),
-      children: [
-        const _SectionTitle('PREVIEW'),
-        _ThemePreview(themeName: settings.terminalTheme),
-        const SizedBox(height: 16),
-        const _SectionTitle('PRESETS'),
-        for (final preset in terminalThemePresets)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: _PresetTile(
-              preset: preset,
-              selected: preset.name == settings.terminalTheme,
-              onTap: () => controller.update(
-                settings.copyWith(terminalTheme: preset.name),
+            slivers: [
+              SliverPadding(
+                padding: AppPage.padding(context),
+                sliver: SliverToBoxAdapter(child: content),
               ),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(28, 26, 28, 20),
+              child: PageHead(title: _title, sub: _sub),
             ),
-          ),
-        const SizedBox(height: 8),
-        const _SectionTitle('TERMINAL SETTINGS'),
-        _StepperCard(
-          title: 'Font size',
-          description: 'Character size in terminal sessions.',
-          icon: Icons.format_size,
-          value: settings.fontSize,
-          suffix: 'pt',
-          min: 8,
-          max: 28,
-          isDouble: true,
-          canDecrease: settings.fontSize > 8,
-          canIncrease: settings.fontSize < 28,
-          onDecrease: () => controller.update(
-            settings.copyWith(fontSize: settings.fontSize - 1),
-          ),
-          onIncrease: () => controller.update(
-            settings.copyWith(fontSize: settings.fontSize + 1),
-          ),
-          onChanged: (v) =>
-              controller.update(settings.copyWith(fontSize: v.toDouble())),
-        ),
-        const SizedBox(height: 10),
-        _StepperCard(
-          title: 'Scrollback lines',
-          description: 'How many lines of history to keep per session.',
-          icon: Icons.history,
-          value: settings.scrollback.toDouble(),
-          suffix: 'lines',
-          min: 100,
-          max: 100000,
-          canDecrease: settings.scrollback > 100,
-          canIncrease: settings.scrollback < 100000,
-          onDecrease: () => controller.update(
-            settings.copyWith(scrollback: settings.scrollback ~/ 2),
-          ),
-          onIncrease: () => controller.update(
-            settings.copyWith(scrollback: settings.scrollback * 2),
-          ),
-          onChanged: (v) =>
-              controller.update(settings.copyWith(scrollback: v.toInt())),
-        ),
-        const SizedBox(height: 10),
-        _StepperCard(
-          title: 'Max parallel connections',
-          description:
-              'How many hosts may connect at the same time. Lower keeps '
-              'the UI snappier; higher connects many hosts faster.',
-          icon: Icons.sync_alt,
-          value: settings.maxConcurrentConnects.toDouble(),
-          min: SettingsController.maxConcurrentConnectsMin.toDouble(),
-          max: SettingsController.maxConcurrentConnectsMax.toDouble(),
-          canDecrease:
-              settings.maxConcurrentConnects >
-              SettingsController.maxConcurrentConnectsMin,
-          canIncrease:
-              settings.maxConcurrentConnects <
-              SettingsController.maxConcurrentConnectsMax,
-          onDecrease: () => controller.update(
-            settings.copyWith(
-              maxConcurrentConnects: settings.maxConcurrentConnects - 1,
-            ),
-          ),
-          onIncrease: () => controller.update(
-            settings.copyWith(
-              maxConcurrentConnects: settings.maxConcurrentConnects + 1,
-            ),
-          ),
-          onChanged: (v) => controller.update(
-            settings.copyWith(maxConcurrentConnects: v.toInt()),
-          ),
-        ),
-        const SizedBox(height: 10),
-        _SettingsCard(
-          title: 'Auto-accept host keys',
-          description:
-              'Trust the host key of any new host automatically without '
-              'asking for confirmation.',
-          icon: Icons.security_outlined,
-          trailing: Switch(
-            value: settings.autoAcceptHostKeys,
-            activeTrackColor: AppColors.accent,
-            onChanged: (value) =>
-                controller.update(settings.copyWith(autoAcceptHostKeys: value)),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildShortcuts(
-    BuildContext context,
-    WidgetRef ref,
-    SettingsController controller,
-    AppSettings settings,
-  ) {
-    return ListView(
-      padding: const EdgeInsets.all(24),
-      children: [
-        const _SectionTitle('KEYBOARD SHORTCUTS'),
-        Text(
-          'Click Record on any shortcut to press a new key combination, or '
-          'Reset to restore the default.',
-          style: TextStyle(
-            fontSize: 12.5,
-            height: 1.4,
-            color: AppColors.textSecondary,
-          ),
-        ),
-        const SizedBox(height: 14),
-        for (final shortcut in appShortcuts)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: _ShortcutRow(
-              shortcut: shortcut,
-              binding: _effectiveBinding(settings, shortcut),
-              isCustom: _isCustomBinding(settings, shortcut),
-              onRecord: () => _recordShortcut(context, ref, shortcut),
-              onReset: () => _resetShortcut(controller, settings, shortcut),
-            ),
-          ),
-      ],
-    );
-  }
-
-  bool _isCustomBinding(AppSettings settings, AppShortcut shortcut) {
-    final custom = settings.customShortcuts[shortcut.id];
-    return custom != null && custom.isNotEmpty;
-  }
-
-  String _effectiveBinding(AppSettings settings, AppShortcut shortcut) {
-    final custom = settings.customShortcuts[shortcut.id];
-    return (custom != null && custom.isNotEmpty)
-        ? custom
-        : shortcut.defaultBinding;
-  }
-
-  Future<void> _recordShortcut(
-    BuildContext context,
-    WidgetRef ref,
-    AppShortcut shortcut,
-  ) async {
-    await showDialog<void>(
-      context: context,
-      builder: (_) => _ShortcutRecorderDialog(shortcut: shortcut),
-    );
-  }
-
-  void _resetShortcut(
-    SettingsController controller,
-    AppSettings settings,
-    AppShortcut shortcut,
-  ) {
-    final next = Map<String, String>.of(settings.customShortcuts)
-      ..remove(shortcut.id);
-    controller.update(settings.copyWith(customShortcuts: next));
-  }
-
-  Widget _buildAbout() {
-    return ListView(
-      padding: const EdgeInsets.all(24),
-      children: [
-        Container(
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(
-            color: AppColors.card,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: AppColors.border),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+            Expanded(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const _ConnexiaMark(size: 40),
-                  const SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Connexia',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
+                  Padding(
+                    padding: const EdgeInsets.only(left: 28, top: 1),
+                    child: SizedBox(
+                      width: 180,
+                      child: Column(
+                        children: [
+                          for (final entry in SettingsPage.values)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 2),
+                              child: _NavItem(
+                                page: entry,
+                                selected: entry == page,
+                                onTap: () => open(entry),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      key: ValueKey(page),
+                      padding: const EdgeInsets.fromLTRB(28, 1, 28, 34),
+                      child: Align(
+                        alignment: Alignment.topLeft,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 640),
+                          child: content,
                         ),
                       ),
-                      Text(
-                        AppVersion.label,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppColors.textFaint,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
-              Text(
-                'SSH client and terminal emulator. Works on Windows, macOS, '
-                'Linux, iOS and Android. All data stays on your device.',
-                style: TextStyle(
-                  fontSize: 13,
-                  height: 1.5,
-                  color: AppColors.textSecondary,
-                ),
-              ),
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: const [
-                  _AboutTag(label: 'SSH / SFTP'),
-                  _AboutTag(label: 'Local-first'),
-                  _AboutTag(label: 'Open source'),
-                ],
-              ),
-              const SizedBox(height: 20),
-              _AboutLink(
-                icon: const Icon(Icons.language, size: 15),
-                label: 'connexia.run',
-                url: 'https://connexia.run',
-              ),
-              _AboutLink(
-                icon: const FaIcon(FontAwesomeIcons.github, size: 14),
-                label: 'github.com/Theyka',
-                url: 'https://github.com/Theyka',
-              ),
-            ],
-          ),
-        ),
-        const UpdateCard(),
-      ],
+            ),
+          ],
+        );
+      },
     );
   }
-
-  Widget _buildDatabase() => const DatabaseSettingsPanel();
 }
 
-class _SectionTitle extends StatelessWidget {
-  final String text;
+class _NavItem extends StatefulWidget {
+  const _NavItem({
+    required this.page,
+    required this.selected,
+    required this.onTap,
+  });
 
-  const _SectionTitle(this.text);
+  final SettingsPage page;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  State<_NavItem> createState() => _NavItemState();
+}
+
+class _NavItemState extends State<_NavItem> {
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 1.1,
-          color: AppColors.textFaint,
+    final selected = widget.selected;
+    return Semantics(
+      selected: selected,
+      child: InkWell(
+        onTap: widget.onTap,
+        onHover: (value) => setState(() => _hovered = value),
+        hoverColor: Colors.transparent,
+        borderRadius: BorderRadius.circular(11),
+        child: Container(
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: selected ? AppColors.card : null,
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(
+              color: selected ? AppColors.border : Colors.transparent,
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                widget.page.icon,
+                size: 17,
+                color: selected ? AppColors.accent : AppColors.textSecondary,
+              ),
+              const SizedBox(width: 11),
+              Text(
+                widget.page.label,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
+                  color: selected || _hovered
+                      ? AppColors.textPrimary
+                      : AppColors.textSecondary,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-class _CategoryButton extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
+class _AppearanceSettings extends ConsumerStatefulWidget {
+  const _AppearanceSettings();
 
-  const _CategoryButton({
-    required this.icon,
-    required this.label,
+  @override
+  ConsumerState<_AppearanceSettings> createState() =>
+      _AppearanceSettingsState();
+}
+
+class _AppearanceSettingsState extends ConsumerState<_AppearanceSettings> {
+  static const _few = 6;
+
+  bool _showAll = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final prefs = ref.watch(uiPrefsProvider);
+    final controller = ref.watch(settingsControllerProvider);
+    final settings = controller.settings;
+    final current = terminalThemeByName(settings.terminalTheme);
+    final all = terminalThemePresets;
+    final few = all.take(_few).toList();
+    if (!few.any((preset) => preset.name == current.name)) {
+      few[_few - 1] = current;
+    }
+    final shown = _showAll ? all : few;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsBox(
+          children: [
+            SettingsRow(
+              title: 'Theme',
+              note: 'For this device only',
+              wide: true,
+              trailing: [
+                SegmentBar(
+                  options: const [
+                    (ThemeMode.light, 'Light', Icons.light_mode_outlined),
+                    (ThemeMode.dark, 'Dark', Icons.dark_mode_outlined),
+                    (ThemeMode.system, 'System', Icons.computer_outlined),
+                  ],
+                  value: prefs.themeMode,
+                  onChanged: prefs.setThemeMode,
+                ),
+              ],
+            ),
+            if (!isPhone(context))
+              SettingsRow(
+                title: 'Compact sidebar',
+                note: 'Show icons only',
+                trailing: [
+                  AppSwitch(
+                    value: prefs.compact,
+                    onChanged: (value) => prefs.setCompact(value),
+                  ),
+                ],
+              ),
+          ],
+        ),
+        SectionHeading(
+          'Terminal theme',
+          count: _showAll ? all.length : '${shown.length} of ${all.length}',
+        ),
+        GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          padding: EdgeInsets.zero,
+          gridDelegate: CardGridDelegate(
+            minWidth: isPhone(context) ? 150 : 180,
+            height: 106,
+          ),
+          itemCount: shown.length,
+          itemBuilder: (context, index) {
+            final preset = shown[index];
+            return _ThemeCard(
+              preset: preset,
+              selected: preset.name == current.name,
+              onTap: () => controller.update(
+                settings.copyWith(terminalTheme: preset.name),
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 14),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton(
+            onPressed: () => setState(() => _showAll = !_showAll),
+            child: Text(
+              _showAll ? 'Show fewer' : 'Show all ${all.length} themes',
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ThemeCard extends StatelessWidget {
+  const _ThemeCard({
+    required this.preset,
     required this.selected,
     required this.onTap,
   });
 
+  final TerminalThemePreset preset;
+  final bool selected;
+  final VoidCallback onTap;
+
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    final theme = preset.theme;
+    TextSpan colored(String text, Color color) => TextSpan(
+      text: text,
+      style: TextStyle(color: color),
+    );
+    return HoverCard(
+      selected: selected,
+      radius: 15,
       onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        height: 36,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(
-          color: selected ? AppColors.accentMuted : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: selected ? AppColors.accentBorder : Colors.transparent,
-          ),
-        ),
-        child: Row(
+      builder: (context, _) => ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Icon(
-              icon,
-              size: 17,
-              color: selected ? AppColors.accent : AppColors.textSecondary,
+            Expanded(
+              child: Container(
+                color: theme.background,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                alignment: Alignment.centerLeft,
+                child: Text.rich(
+                  TextSpan(
+                    children: [
+                      colored('you@server', theme.green),
+                      const TextSpan(text: ':'),
+                      colored('~', theme.blue),
+                      const TextSpan(text: r'$ ls'),
+                      const TextSpan(text: '\n'),
+                      colored('config  ', theme.cyan),
+                      colored('logs  ', theme.yellow),
+                      colored('app', theme.red),
+                    ],
+                  ),
+                  maxLines: 2,
+                  overflow: TextOverflow.clip,
+                  softWrap: false,
+                  style: TextStyle(
+                    fontFamily: 'JetBrainsMono',
+                    fontSize: 12,
+                    height: 1.7,
+                    color: theme.foreground,
+                  ),
+                ),
+              ),
             ),
-            const SizedBox(width: 10),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                color: selected
-                    ? AppColors.textPrimary
-                    : AppColors.textSecondary,
+            Divider(height: 1, color: AppColors.border),
+            Container(
+              height: 37,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      preset.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: mediumWeight,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                  ),
+                  if (selected)
+                    Icon(Icons.check, size: 15, color: AppColors.accent),
+                ],
               ),
             ),
           ],
@@ -449,884 +366,424 @@ class _CategoryButton extends StatelessWidget {
   }
 }
 
-class _CategoryChip extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _CategoryChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
+class _TerminalSettings extends ConsumerWidget {
+  const _TerminalSettings();
 
   @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-        decoration: BoxDecoration(
-          color: selected ? AppColors.accentMuted : AppColors.card,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: selected ? AppColors.accentBorder : AppColors.border,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-            color: selected ? AppColors.textPrimary : AppColors.textSecondary,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SettingsCard extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String description;
-  final Widget trailing;
-
-  const _SettingsCard({
-    required this.icon,
-    required this.title,
-    required this.description,
-    required this.trailing,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      decoration: BoxDecoration(
-        color: AppColors.card,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: AppColors.accentMuted,
-              borderRadius: BorderRadius.circular(9),
-            ),
-            child: Icon(icon, size: 18, color: AppColors.accent),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  description,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: AppColors.textSecondary,
+  Widget build(BuildContext context, WidgetRef ref) {
+    final controller = ref.watch(settingsControllerProvider);
+    final settings = controller.settings;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsBox(
+          children: [
+            SettingsRow(
+              title: 'Text size',
+              note: 'You can also zoom with Ctrl and the mouse wheel',
+              wide: true,
+              trailing: [
+                _Stepper(
+                  value: settings.fontSize,
+                  min: 8,
+                  max: 28,
+                  decimals: true,
+                  less: settings.fontSize - 1,
+                  more: settings.fontSize + 1,
+                  onChanged: (value) => controller.update(
+                    settings.copyWith(fontSize: value.toDouble()),
                   ),
                 ),
               ],
             ),
-          ),
-          const SizedBox(width: 12),
-          trailing,
-        ],
-      ),
+            SettingsRow(
+              title: 'Lines to keep',
+              note: 'How far you can scroll back in a session',
+              wide: true,
+              trailing: [
+                _Stepper(
+                  value: settings.scrollback,
+                  min: 100,
+                  max: 100000,
+                  less: settings.scrollback ~/ 2,
+                  more: settings.scrollback * 2,
+                  onChanged: (value) => controller.update(
+                    settings.copyWith(scrollback: value.toInt()),
+                  ),
+                ),
+              ],
+            ),
+            SettingsRow(
+              title: 'Connect at the same time',
+              note: 'How many hosts start connecting at once. The others wait.',
+              wide: true,
+              trailing: [
+                _Stepper(
+                  value: settings.maxConcurrentConnects,
+                  min: SettingsController.maxConcurrentConnectsMin,
+                  max: SettingsController.maxConcurrentConnectsMax,
+                  less: settings.maxConcurrentConnects - 1,
+                  more: settings.maxConcurrentConnects + 1,
+                  onChanged: (value) => controller.update(
+                    settings.copyWith(maxConcurrentConnects: value.toInt()),
+                  ),
+                ),
+              ],
+            ),
+            SettingsRow(
+              title: 'Trust new servers without asking',
+              note:
+                  'Less safe: you will not notice if someone pretends to be a '
+                  'new server',
+              trailing: [
+                AppSwitch(
+                  value: settings.autoAcceptHostKeys,
+                  onChanged: (value) => controller.update(
+                    settings.copyWith(autoAcceptHostKeys: value),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        const NoteText('The terminal colors are under Appearance.'),
+      ],
     );
   }
 }
 
-class _StepperCard extends StatefulWidget {
-  final IconData icon;
-  final String title;
-  final String description;
-  final num value;
-  final String? suffix;
-  final num min;
-  final num max;
-  final bool isDouble;
-  final bool canDecrease;
-  final bool canIncrease;
-  final VoidCallback onDecrease;
-  final VoidCallback onIncrease;
-  final ValueChanged<num> onChanged;
-
-  const _StepperCard({
-    required this.icon,
-    required this.title,
-    required this.description,
+/// A number with buttons for less and more; it can also be typed.
+class _Stepper extends StatefulWidget {
+  const _Stepper({
     required this.value,
-    this.suffix,
     required this.min,
     required this.max,
-    this.isDouble = false,
-    required this.canDecrease,
-    required this.canIncrease,
-    required this.onDecrease,
-    required this.onIncrease,
+    required this.less,
+    required this.more,
+    this.decimals = false,
     required this.onChanged,
   });
 
+  final num value;
+  final num min;
+  final num max;
+  final num less;
+  final num more;
+  final bool decimals;
+  final ValueChanged<num> onChanged;
+
   @override
-  State<_StepperCard> createState() => _StepperCardState();
+  State<_Stepper> createState() => _StepperState();
 }
 
-class _StepperCardState extends State<_StepperCard> {
-  final _controller = TextEditingController();
-  final _focusNode = FocusNode();
-  bool _focused = false;
+class _StepperState extends State<_Stepper> {
+  late final _text = TextEditingController(text: _format(widget.value));
+  final _focus = FocusNode();
 
   @override
   void initState() {
     super.initState();
-    _controller.text = _format(widget.value);
-    _focusNode.addListener(_onFocusChange);
+    _focus.addListener(() {
+      if (!_focus.hasFocus) _commit();
+    });
   }
 
   @override
   void dispose() {
-    _focusNode.removeListener(_onFocusChange);
-    _controller.dispose();
-    _focusNode.dispose();
+    _text.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
   @override
-  void didUpdateWidget(_StepperCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!_focused && oldWidget.value != widget.value) {
-      _controller.text = _format(widget.value);
-    }
+  void didUpdateWidget(_Stepper old) {
+    super.didUpdateWidget(old);
+    if (old.value != widget.value) _text.text = _format(widget.value);
   }
 
-  void _onFocusChange() {
-    if (_focusNode.hasFocus) {
-      _focused = true;
-    } else if (_focused) {
-      _commit();
-    }
-  }
+  static String _format(num value) => value == value.roundToDouble()
+      ? value.round().toString()
+      : value.toStringAsFixed(1);
 
-  String _format(num value) {
-    if (!widget.isDouble) return value.round().toString();
-    final d = value.toDouble();
-    return d == d.roundToDouble() ? d.toStringAsFixed(0) : d.toStringAsFixed(1);
+  void _set(num value) {
+    final next = value.clamp(widget.min, widget.max);
+    if (next != widget.value) widget.onChanged(next);
   }
 
   void _commit() {
-    if (!_focused) return;
-    _focused = false;
-    final parsed = widget.isDouble
-        ? double.tryParse(_controller.text.trim())
-        : int.tryParse(_controller.text.trim());
-    if (parsed == null) {
-      _controller.text = _format(widget.value);
-      return;
-    }
-    final clamped = parsed.clamp(widget.min, widget.max);
-    _controller.text = _format(clamped);
-    if (clamped != widget.value) {
-      widget.onChanged(clamped);
-    }
+    final typed = widget.decimals
+        ? double.tryParse(_text.text.trim())
+        : int.tryParse(_text.text.trim());
+    final next = (typed ?? widget.value).clamp(widget.min, widget.max);
+    _text.text = _format(next);
+    _set(next);
   }
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      decoration: BoxDecoration(
-        color: AppColors.card,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: AppColors.accentMuted,
-              borderRadius: BorderRadius.circular(9),
-            ),
-            child: Icon(widget.icon, size: 18, color: AppColors.accent),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  widget.title,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  widget.description,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          _ValueField(
-            controller: _controller,
-            focusNode: _focusNode,
-            isDouble: widget.isDouble,
-            suffix: widget.suffix,
-            onSubmitted: (_) => _commit(),
-          ),
-          const SizedBox(width: 8),
-          _StepButton(
-            icon: Icons.remove,
-            onPressed: widget.canDecrease ? widget.onDecrease : null,
-          ),
-          const SizedBox(width: 4),
-          _StepButton(
-            icon: Icons.add,
-            onPressed: widget.canIncrease ? widget.onIncrease : null,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ValueField extends StatelessWidget {
-  final TextEditingController controller;
-  final FocusNode focusNode;
-  final bool isDouble;
-  final String? suffix;
-  final ValueChanged<String> onSubmitted;
-
-  const _ValueField({
-    required this.controller,
-    required this.focusNode,
-    required this.isDouble,
-    this.suffix,
-    required this.onSubmitted,
-  });
 
   @override
   Widget build(BuildContext context) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        ToolButton(
+          icon: Icons.remove,
+          iconSize: 16,
+          tooltip: 'Less',
+          outlined: true,
+          onTap: widget.value > widget.min ? () => _set(widget.less) : null,
+        ),
+        const SizedBox(width: 4),
         SizedBox(
-          width: 64,
+          width: 68,
+          height: 32,
           child: TextField(
-            controller: controller,
-            focusNode: focusNode,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            controller: _text,
+            focusNode: _focus,
+            textAlign: TextAlign.center,
+            textAlignVertical: TextAlignVertical.center,
+            keyboardType: TextInputType.numberWithOptions(
+              decimal: widget.decimals,
+            ),
             inputFormatters: [
               FilteringTextInputFormatter.allow(
-                RegExp(isDouble ? r'[0-9.]' : r'[0-9]'),
+                RegExp(widget.decimals ? '[0-9.]' : '[0-9]'),
               ),
             ],
-            textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: 13,
+              fontSize: 13.5,
               color: AppColors.textPrimary,
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
-            cursorColor: AppColors.accent,
-            decoration: InputDecoration(
-              isDense: true,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 8,
-                vertical: 7,
-              ),
-              filled: true,
-              fillColor: AppColors.surfaceAlt,
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
-                borderSide: BorderSide(color: AppColors.border),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
-                borderSide: BorderSide(color: AppColors.accentBorder),
-              ),
+            decoration: const InputDecoration(
+              contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 7),
             ),
-            onSubmitted: onSubmitted,
+            onSubmitted: (_) => _commit(),
           ),
         ),
-        if (suffix != null) ...[
-          const SizedBox(width: 6),
-          Text(
-            suffix!,
-            style: TextStyle(fontSize: 12, color: AppColors.textFaint),
-          ),
-        ],
+        const SizedBox(width: 4),
+        ToolButton(
+          icon: Icons.add,
+          iconSize: 16,
+          tooltip: 'More',
+          outlined: true,
+          onTap: widget.value < widget.max ? () => _set(widget.more) : null,
+        ),
       ],
     );
   }
 }
 
-class _StepButton extends StatelessWidget {
-  final IconData icon;
-  final VoidCallback? onPressed;
-
-  const _StepButton({required this.icon, required this.onPressed});
+class _ShortcutSettings extends ConsumerWidget {
+  const _ShortcutSettings();
 
   @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onPressed,
-      borderRadius: BorderRadius.circular(6),
-      child: Container(
-        width: 30,
-        height: 30,
-        decoration: BoxDecoration(
-          color: AppColors.surfaceAlt,
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: AppColors.border),
-        ),
-        child: Icon(
-          icon,
-          size: 15,
-          color: onPressed != null
-              ? AppColors.textSecondary
-              : AppColors.textFaint,
-        ),
-      ),
-    );
-  }
-}
-
-class _PresetTile extends StatelessWidget {
-  final TerminalThemePreset preset;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _PresetTile({
-    required this.preset,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: selected ? AppColors.surfaceAlt : AppColors.card,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: selected ? AppColors.accentBorder : AppColors.border,
-          ),
-        ),
-        child: Row(
+  Widget build(BuildContext context, WidgetRef ref) {
+    final custom = ref
+        .watch(settingsControllerProvider)
+        .settings
+        .customShortcuts;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsBox(
           children: [
-            for (final color in [
-              preset.theme.background,
-              preset.theme.foreground,
-              preset.theme.green,
-              preset.theme.blue,
-              preset.theme.red,
-            ])
-              Container(
-                width: 18,
-                height: 18,
-                margin: const EdgeInsets.only(right: 5),
-                decoration: BoxDecoration(
-                  color: color,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-              ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                preset.name,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                ),
-              ),
+            const SettingsRow(
+              title: 'Search or connect',
+              trailing: [KeyHint('Ctrl+K')],
             ),
-            Icon(
-              selected ? Icons.check_circle : Icons.circle_outlined,
-              size: 17,
-              color: selected ? AppColors.accent : AppColors.textFaint,
-            ),
+            for (final shortcut in appShortcuts)
+              _row(context, ref, shortcut, custom[shortcut.id] ?? ''),
           ],
         ),
-      ),
+        const SizedBox(height: 12),
+        const NoteText('Your shortcuts are shared with your other devices.'),
+      ],
     );
   }
-}
 
-class _AboutTag extends StatelessWidget {
-  final String label;
-
-  const _AboutTag({required this.label});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceAlt,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(fontSize: 11.5, color: AppColors.textSecondary),
-      ),
-    );
-  }
-}
-
-class _ConnexiaMark extends StatelessWidget {
-  final double size;
-
-  const _ConnexiaMark({this.size = 40});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: AppColors.card,
-        borderRadius: BorderRadius.circular(size * 0.28),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: CustomPaint(
-        painter: _ConnexiaMarkPainter(
-          ring: AppColors.textPrimary,
-          prompt: AppColors.accent,
+  Widget _row(
+    BuildContext context,
+    WidgetRef ref,
+    AppShortcut shortcut,
+    String custom,
+  ) {
+    return SettingsRow(
+      title: shortcut.label,
+      note: custom.isEmpty ? null : 'Normally ${shortcut.defaultBinding}',
+      trailing: [
+        KeyHint(custom.isEmpty ? shortcut.defaultBinding : custom),
+        if (custom.isNotEmpty)
+          ToolButton(
+            icon: Icons.restart_alt,
+            tooltip: 'Use the normal keys again',
+            onTap: () => _saveShortcut(ref, shortcut, null),
+          ),
+        OutlinedButton(
+          style: smallButtonStyle(),
+          onPressed: () => showDialog<void>(
+            context: context,
+            builder: (_) => _RecordShortcut(shortcut: shortcut),
+          ),
+          child: const Text('Change'),
         ),
-      ),
+      ],
     );
   }
 }
 
-/// The Connexia logo, a C around a terminal prompt, on a 64-unit grid. Keep it
-/// in step with `server/internal/web/static/img/favicon.svg`.
-class _ConnexiaMarkPainter extends CustomPainter {
-  final Color ring;
-  final Color prompt;
-
-  _ConnexiaMarkPainter({required this.ring, required this.prompt});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.save();
-    canvas.scale(size.width / 64, size.height / 64);
-
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-
-    canvas.drawArc(
-      Rect.fromCircle(center: const Offset(34, 32), radius: 17.7),
-      math.pi / 4,
-      math.pi * 3 / 2,
-      false,
-      paint
-        ..color = ring
-        ..strokeWidth = 8,
-    );
-
-    canvas.drawPath(
-      Path()
-        ..moveTo(30, 24.5)
-        ..lineTo(37.5, 32)
-        ..lineTo(30, 39.5),
-      paint
-        ..color = prompt
-        ..strokeWidth = 7,
-    );
-
-    canvas.restore();
+/// Without [keys] the shortcut goes back to the normal keys.
+void _saveShortcut(WidgetRef ref, AppShortcut shortcut, String? keys) {
+  final controller = ref.read(settingsControllerProvider);
+  final next = Map.of(controller.settings.customShortcuts);
+  if (keys == null) {
+    next.remove(shortcut.id);
+  } else {
+    next[shortcut.id] = keys;
   }
-
-  @override
-  bool shouldRepaint(covariant _ConnexiaMarkPainter oldDelegate) =>
-      oldDelegate.ring != ring || oldDelegate.prompt != prompt;
+  controller.update(controller.settings.copyWith(customShortcuts: next));
 }
 
-class _AboutLink extends StatelessWidget {
-  final Widget icon;
-  final String label;
-  final String url;
+class _RecordShortcut extends ConsumerWidget {
+  const _RecordShortcut({required this.shortcut});
 
-  const _AboutLink({
-    required this.icon,
-    required this.label,
-    required this.url,
-  });
+  final AppShortcut shortcut;
 
-  Future<void> _open() async {
-    try {
-      await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-    } catch (_) {}
-  }
+  static final _modifiers = {
+    LogicalKeyboardKey.controlLeft,
+    LogicalKeyboardKey.controlRight,
+    LogicalKeyboardKey.shiftLeft,
+    LogicalKeyboardKey.shiftRight,
+    LogicalKeyboardKey.altLeft,
+    LogicalKeyboardKey.altRight,
+    LogicalKeyboardKey.metaLeft,
+    LogicalKeyboardKey.metaRight,
+  };
 
   @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: _open,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 7),
-          child: Row(
+  Widget build(BuildContext context, WidgetRef ref) {
+    return AlertDialog(
+      title: Text(shortcut.label),
+      content: Focus(
+        autofocus: true,
+        onKeyEvent: (_, event) {
+          if (event is! KeyDownEvent) return KeyEventResult.ignored;
+          final key = event.logicalKey;
+          if (_modifiers.contains(key)) return KeyEventResult.handled;
+          if (key != LogicalKeyboardKey.escape) {
+            final reset =
+                key == LogicalKeyboardKey.backspace ||
+                key == LogicalKeyboardKey.delete;
+            _saveShortcut(
+              ref,
+              shortcut,
+              reset
+                  ? null
+                  : ShortcutChord.fromCurrentState(
+                      HardwareKeyboard.instance,
+                      key,
+                    ).format(),
+            );
+          }
+          Navigator.of(context).pop();
+          return KeyEventResult.handled;
+        },
+        child: SizedBox(
+          width: 360,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(width: 20, child: icon),
-              const SizedBox(width: 10),
-              Text(
-                label,
-                style: TextStyle(fontSize: 13, color: AppColors.accent),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 22,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.tint,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.hi, width: 1.5),
+                ),
+                child: Text(
+                  'Press the new keys now',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontWeight: mediumWeight,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
               ),
-              const SizedBox(width: 6),
-              Icon(Icons.open_in_new, size: 11, color: AppColors.textFaint),
+              const SizedBox(height: 10),
+              const NoteText(
+                'Esc cancels, Backspace goes back to the normal keys.',
+              ),
             ],
           ),
         ),
       ),
-    );
-  }
-}
-
-class _ShortcutRow extends StatelessWidget {
-  final AppShortcut shortcut;
-  final String binding;
-  final bool isCustom;
-  final VoidCallback onRecord;
-  final VoidCallback onReset;
-
-  const _ShortcutRow({
-    required this.shortcut,
-    required this.binding,
-    required this.isCustom,
-    required this.onRecord,
-    required this.onReset,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      decoration: BoxDecoration(
-        color: AppColors.card,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: AppColors.accentMuted,
-              borderRadius: BorderRadius.circular(9),
-            ),
-            child: Icon(
-              Icons.keyboard_outlined,
-              size: 18,
-              color: AppColors.accent,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  shortcut.label,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                if (isCustom) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    'Custom',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: AppColors.accent,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            decoration: BoxDecoration(
-              color: AppColors.surfaceAlt,
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: AppColors.border),
-            ),
-            child: Text(
-              binding,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: AppColors.textPrimary,
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          InkWell(
-            onTap: onRecord,
-            borderRadius: BorderRadius.circular(6),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: AppColors.accentMuted,
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: AppColors.accentBorder),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.edit_outlined, size: 13, color: AppColors.accent),
-                  const SizedBox(width: 4),
-                  Text(
-                    'Record',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.accent,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (isCustom) ...[
-            const SizedBox(width: 8),
-            InkWell(
-              onTap: onReset,
-              borderRadius: BorderRadius.circular(6),
-              child: Container(
-                padding: const EdgeInsets.all(5),
-                decoration: BoxDecoration(
-                  color: AppColors.surfaceAlt,
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: AppColors.border),
-                ),
-                child: Icon(
-                  Icons.restart_alt,
-                  size: 14,
-                  color: AppColors.textSecondary,
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _ShortcutRecorderDialog extends ConsumerStatefulWidget {
-  final AppShortcut shortcut;
-
-  const _ShortcutRecorderDialog({required this.shortcut});
-
-  @override
-  ConsumerState<_ShortcutRecorderDialog> createState() =>
-      _ShortcutRecorderDialogState();
-}
-
-class _ShortcutRecorderDialogState
-    extends ConsumerState<_ShortcutRecorderDialog> {
-  final _focusNode = FocusNode(debugLabel: 'shortcutRecorder');
-  String? _preview;
-
-  @override
-  void initState() {
-    super.initState();
-    _focusNode.requestFocus();
-  }
-
-  @override
-  void dispose() {
-    _focusNode.dispose();
-    super.dispose();
-  }
-
-  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    final hk = HardwareKeyboard.instance;
-    final key = event.logicalKey;
-
-    if (key == LogicalKeyboardKey.controlLeft ||
-        key == LogicalKeyboardKey.controlRight ||
-        key == LogicalKeyboardKey.shiftLeft ||
-        key == LogicalKeyboardKey.shiftRight ||
-        key == LogicalKeyboardKey.altLeft ||
-        key == LogicalKeyboardKey.altRight ||
-        key == LogicalKeyboardKey.metaLeft ||
-        key == LogicalKeyboardKey.metaRight) {
-      return KeyEventResult.handled;
-    }
-
-    if (key == LogicalKeyboardKey.escape) {
-      Navigator.of(context).pop();
-      return KeyEventResult.handled;
-    }
-
-    final settings = ref.read(settingsControllerProvider).settings;
-
-    if (key == LogicalKeyboardKey.backspace ||
-        key == LogicalKeyboardKey.delete) {
-      final next = Map<String, String>.of(settings.customShortcuts)
-        ..remove(widget.shortcut.id);
-      ref
-          .read(settingsControllerProvider)
-          .update(settings.copyWith(customShortcuts: next));
-      Navigator.of(context).pop();
-      return KeyEventResult.handled;
-    }
-
-    final chord = ShortcutChord.fromCurrentState(hk, key);
-    final next = Map<String, String>.of(settings.customShortcuts)
-      ..[widget.shortcut.id] = chord.format();
-    ref
-        .read(settingsControllerProvider)
-        .update(settings.copyWith(customShortcuts: next));
-    setState(() => _preview = chord.format());
-    Navigator.of(context).pop();
-    return KeyEventResult.handled;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      backgroundColor: AppColors.card,
-      title: Text('Record shortcut'),
-      content: Focus(
-        focusNode: _focusNode,
-        onKeyEvent: _onKey,
-        autofocus: true,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              widget.shortcut.label,
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: AppColors.surfaceAlt,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: AppColors.accentBorder),
-              ),
-              child: Text(
-                _preview ?? 'Press the keys now…',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.accent,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              'Press Escape to cancel, Backspace to clear.',
-              style: TextStyle(fontSize: 12, color: AppColors.textFaint),
-            ),
-          ],
-        ),
-      ),
       actions: [
-        TextButton(
+        OutlinedButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: Text(
-            'Cancel',
-            style: TextStyle(color: AppColors.textSecondary),
-          ),
+          child: const Text('Cancel'),
         ),
       ],
     );
   }
 }
 
-class _ThemePreview extends StatelessWidget {
-  final String themeName;
-
-  const _ThemePreview({required this.themeName});
+class _About extends StatelessWidget {
+  const _About();
 
   @override
   Widget build(BuildContext context) {
-    final theme = terminalThemeByName(themeName).theme;
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: theme.background,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            r'connexia@server:~$',
-            style: TextStyle(
-              color: theme.green,
-              fontFamily: 'JetBrainsMono',
-              fontSize: 13,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsBox(
+          children: [
+            SettingsRow(
+              leading: const ConnexiaMark(size: 44),
+              title: 'Connexia',
+              note: AppVersion.label,
             ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'ssh connected — ready',
-            style: TextStyle(
-              color: theme.foreground,
-              fontFamily: 'JetBrainsMono',
-              fontSize: 13,
+            const UpdateRow(),
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: NoteText(
+                'An SSH client for Windows, macOS, Linux, iOS, Android and '
+                'the browser. Free and open source.',
+              ),
             ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            r'connexia@server:~$ █',
-            style: TextStyle(
-              color: theme.cyan,
-              fontFamily: 'JetBrainsMono',
-              fontSize: 13,
+          ],
+        ),
+        const SizedBox(height: 12),
+        SettingsBox(
+          children: [
+            _link(
+              const Icon(Icons.language, size: 18),
+              'connexia.run',
+              'https://connexia.run',
             ),
-          ),
-        ],
-      ),
+            _link(
+              const FaIcon(FontAwesomeIcons.github, size: 17),
+              'Source code on GitHub',
+              'https://github.com/Theyka/Connexia',
+            ),
+          ],
+        ),
+      ],
     );
   }
+
+  Widget _link(Widget icon, String label, String url) => SettingsRow(
+    leading: SizedBox(width: 20, child: Center(child: icon)),
+    title: label,
+    trailing: [
+      Icon(Icons.open_in_new, size: 15, color: AppColors.textSecondary),
+    ],
+    onTap: () async {
+      try {
+        await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      } catch (_) {}
+    },
+  );
 }
