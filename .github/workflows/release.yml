@@ -98,27 +98,27 @@ jobs:
           path: build/app/outputs/flutter-apk/app-release.apk
 
   server:
-    name: Sync server (Linux + Windows)
+    name: All-in-one server (Linux + Windows)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: 'stable'
-          cache-dependency-path: server/go.sum
+          cache-dependency-path: all-in-one/go.sum
       - name: Build server (Linux x64)
         run: |
-          cd server
-          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o syncserver .
+          cd all-in-one
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o connexia-server .
       - name: Build server (Windows x64)
         run: |
-          cd server
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o syncserver.exe .
+          cd all-in-one
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o connexia-server.exe .
       - name: Stage server binaries (flat names for the release glob)
         run: |
           mkdir -p staging
-          cp server/syncserver staging/connexia-server-linux-x64
-          cp server/syncserver.exe staging/connexia-server-windows-x64.exe
+          cp all-in-one/connexia-server staging/connexia-server-linux-x64
+          cp all-in-one/connexia-server.exe staging/connexia-server-windows-x64.exe
       - uses: actions/upload-artifact@v4
         with:
           name: connexia-server

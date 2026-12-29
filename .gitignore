@@ -43,8 +43,17 @@ app.*.map.json
 # Server runtime data: user accounts (password hashes, session tokens) and
 # synced vault blobs. Never commit these.
 /server/data/
+/sync-server/data/
+/all-in-one/data/
 
-# Built sync server binary.
+# Built server binaries.
+/sync-server/syncserver
+/web-server/webserver
+/all-in-one/allinone
+/all-in-one/connexia-server
+/sync-server/*.exe
+/web-server/*.exe
+/all-in-one/*.exe
 /server/syncserver
 /server/*.exe
 

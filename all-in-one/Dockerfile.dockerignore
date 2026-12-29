@@ -1,0 +1,7 @@
+*
+!sync-server
+!web-server
+!all-in-one
+sync-server/data
+all-in-one/data
+**/*.exe
