@@ -5,7 +5,7 @@ encrypted snapshot per user plus an scrypt password hash for login. It can
 never read hosts, passwords or SSH keys. This document is the complete
 reference for the REST API and the client-side snapshot/payload format.
 
-See [../server/README.md](../server/README.md) for deployment, and
+See [../sync-server/README.md](../sync-server/README.md) for deployment, and
 [ARCHITECTURE.md](ARCHITECTURE.md#6-cloud-sync--libcoresync) for how the
 client drives this protocol.
 
@@ -26,7 +26,7 @@ client drives this protocol.
 - **Rate limits** are per-IP fixed-window (in-memory, reset on restart).
   Over-limit → `429 {"error":"too many requests"}`. See §4.
 
-### Server limits (`server/main.go`)
+### Server limits (`sync-server/internal/config/config.go`)
 
 | Constant | Value |
 |---|---|
@@ -40,7 +40,7 @@ client drives this protocol.
 ### Storage
 
 The server keeps hot state in memory and persists through a `Store`
-interface (`server/store.go`). Two backends, selected by environment:
+interface (`sync-server/internal/store/store.go`). Two backends, selected by environment:
 
 | Backend | When | Where |
 |---|---|---|
@@ -602,7 +602,7 @@ The sync account is persisted so the user stays signed in across launches.
 
 ## 9. Server storage format
 
-Storage is pluggable (`server/store.go`). The schema is shared between
+Storage is pluggable (`sync-server/internal/store/store.go`). The schema is shared between
 backends, differing only in placeholder style (`$1` vs `?`).
 
 ### PostgreSQL (`DATABASE_URL` set)
@@ -658,19 +658,21 @@ format) and leaves the JSON files in place as a backup.
 
 ## 10. Web dashboard & website
 
-The server serves the full Connexia website from the same binary (templates
-in `server/templates/`, embedded via `//go:embed`). These are HTML pages,
-not JSON API endpoints:
+The website is served by the separate web server (`web-server/`, templates in
+`web-server/web/templates/`), which forwards `/api/` to the sync server. The
+all-in-one server includes both. These are HTML pages, not JSON API endpoints:
 
 | Path | Auth | Purpose |
 |---|---|---|
-| `/` (and `/dashboard`) | none | Landing page with live server stats (rendered server-side, auto-refreshed via `/api/public/stats`) |
-| `/features`, `/downloads`, `/docs`, `/pricing` | none | Marketing / docs pages |
+| `/` | none | Landing page with live server stats (rendered server-side, auto-refreshed via `/api/public/stats`) |
+| `/termius-alternative`, `/self-hosted`, `/android`, `/remote-desktop` | none | Feature pages |
+| `/docs`, `/docs/install`, `/docs/sync`, `/docs/self-hosting`, `/docs/api` | none | Documentation |
 | `/register` | none | Browser account registration |
 | `/login` | none | Browser sign-in |
+| `/dashboard` | none | Web dashboard (asks to sign in) |
 | `/account` | none | Account view (role, verification, 2FA, sign out, delete account) |
 | `/admin` | admin | First-run registration when no admin exists; afterwards admin sign-in + account management console |
 | `/robots.txt`, `/sitemap.xml` | none | SEO |
-| `/assets/site.css`, `/assets/site.js` | none | Static assets |
+| `/assets/` | none | Static assets |
 
-`SERVER_NAME` (env) controls the name shown on the landing page.
+`SERVER_NAME` (env) controls the name shown in the admin panel.

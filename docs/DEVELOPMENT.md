@@ -11,7 +11,7 @@ How to build, run, test and contribute to Connexia. For the design, see
 |---|---|---|
 | Flutter SDK | `^3.12.2` (stable) | `pubspec.yaml` `environment.sdk` |
 | Dart | bundled with Flutter | |
-| Go | any recent (1.21+) | only for the sync server (`server/`) |
+| Go | any recent (1.21+) | only for the servers (`sync-server/`, `web-server/`, `all-in-one/`) |
 
 The sync server also pulls two Go modules at build time:
 `github.com/jackc/pgx/v5` (PostgreSQL) and `modernc.org/sqlite` (pure-Go
@@ -165,24 +165,30 @@ The `release` job only attaches artifacts when triggered by a tag
 
 ---
 
-## 8. Running the sync server locally
+## 8. Running the servers locally
 
-The server is a Go program split across `main.go` (handlers, HTTP, crypto,
-sessions, rate-limiting), `store.go` (storage abstraction),
-`dashboard.go` (stats + admin), and `site.go` (public website). See
-[../server/README.md](../server/README.md) for full details.
+The all-in-one server has the API, the website and the dashboard:
 
 ```sh
-cd server
-go build -o syncserver .
-./syncserver                 # listens on http://0.0.0.0:8047, SQLite in ./data
+cd all-in-one
+go run .                     # http://localhost:8047, SQLite in ./data
 ```
+
+To run them apart, as on connexia.run, use two terminals:
+
+```sh
+cd sync-server && go run .   # API on http://localhost:8047
+cd web-server && go run .    # pages on http://localhost:8048
+```
+
+See [../sync-server/README.md](../sync-server/README.md) and
+[../web-server/README.md](../web-server/README.md) for full details.
 
 Storage defaults to a pure-Go SQLite file in `./data/sync.db`. To use
 PostgreSQL instead, set `DATABASE_URL`:
 
 ```sh
-DATABASE_URL=postgres://user:pass@host:5432/syncserver ./syncserver
+DATABASE_URL=postgres://user:pass@host:5432/syncserver go run .
 ```
 
 Without `SMTP_HOST`, email-verification codes are printed to the server log
@@ -191,16 +197,14 @@ becomes the admin (skips email verification). Point the app at your local
 server in Settings → Account → Sync server URL (e.g.
 `http://<your-pc-ip>:8047`).
 
-Data lives in `server/data/` (SQLite `sync.db` + legacy JSON backup) and is
+Data lives in `data/` next to the server you started (SQLite `sync.db` + legacy JSON backup) and is
 gitignored — never commit it (it contains password hashes and session
 tokens).
 
 ### Server tests
 
-```sh
-cd server
-go test ./...
-```
+Run `go test ./...` in each of `sync-server/`, `web-server/` and `all-in-one/`.
+The last one tests both servers working together.
 
 `store_pg_test.go` exercises the PostgreSQL storage backend (requires a
 `DATABASE_URL` pointing at a test database; skipped when unset).
@@ -227,8 +231,9 @@ lib/
     theme/                  AppColors (mutable palette), Material theme
     utils/context_menu.dart
 third_party/xterm/          vendored, patched xterm package
-server/                     Go zero-knowledge sync server (main.go, store.go,
-                            dashboard.go, site.go, templates/)
+sync-server/                Go zero-knowledge sync API
+web-server/                 Go website, web dashboard and admin panel
+all-in-one/                 both servers in one program, for self-hosting
 installer/connexia.iss       Inno Setup script for the Windows installer
 .github/workflows/release.yml
 test/                       15 test files (~40 tests)
@@ -316,7 +321,7 @@ not these files.
 ## 13. Committing
 
 - Run `flutter analyze` and `flutter test` before committing.
-- Don't commit `server/data/`, the built `server/syncserver` binary, or
+- Don't commit a server's `data/` folder, built server binaries, or
   anything under `build/`.
 - The generated `database.g.dart` **is** committed (regenerate and commit it
   together with the schema change).

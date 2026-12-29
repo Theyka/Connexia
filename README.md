@@ -187,8 +187,8 @@ You can run your own sync server anywhere (VPS, Raspberry Pi, Docker). The
 server is a single Go binary with no runtime dependencies:
 
 ```bash
-cd server
-go build -o syncserver . && ./syncserver
+cd all-in-one
+go build -o connexia-server . && ./connexia-server
 ```
 
 It listens on `http://0.0.0.0:8047`. By default it stores data in a SQLite
@@ -196,13 +196,13 @@ file, or you can point it at PostgreSQL with `DATABASE_URL`.
 
 **Docker:**
 ```bash
-docker build -t syncserver server/
-docker run -d --name syncserver -p 8047:8047 -v sync-data:/data syncserver
+docker build -f all-in-one/Dockerfile -t connexia-server .
+docker run -d --name connexia-server -p 8047:8047 -v connexia-data:/data connexia-server
 ```
 
-**Coolify / Fly.io / Railway —** see the [server README](server/README.md) for
-full deployment guides, environment variables, TLS, SMTP and backup
-instructions.
+**Coolify / Fly.io / Railway —** see the [all-in-one README](all-in-one/README.md) to
+deploy it, and the [sync server README](sync-server/README.md) for environment
+variables, TLS, SMTP and backups.
 
 Prebuilt server binaries are attached to every
 [GitHub release](https://github.com/Theyka/Connexia/releases):
@@ -473,8 +473,9 @@ lib/
 rust/                     Rust RDP engine (IronRDP) + frb bindings
 rust_builder/             cargokit native build integration for the Rust crate
 third_party/xterm/        vendored, patched xterm (pixel resize + live-TUI selection)
-server/                   Go zero-knowledge sync server (Postgres/SQLite storage,
-                          admin dashboard, marketing website)
+sync-server/              Go zero-knowledge sync API (Postgres/SQLite storage)
+web-server/               Go website, web dashboard and admin panel
+all-in-one/               both servers in one program, for self-hosting
 installer/                Inno Setup script (Windows installer) and create-dmg
                           script (macOS .dmg packaging)
 test/                     113 tests across 32 files
@@ -489,4 +490,6 @@ test/                     113 tests across 32 files
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Contributors | Layered design, module breakdown, data model, encryption model, SSH lifecycle, sync protocol, key code paths |
 | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | Contributors | Build/run/test per platform, codegen, conventions, troubleshooting |
 | [`docs/API.md`](docs/API.md) | Integrators | Sync-server REST API and the client-side snapshot/payload format |
-| [`server/README.md`](server/README.md) | Operators | Deploying and configuring the self-hosted sync server |
+| [`all-in-one/README.md`](all-in-one/README.md) | Operators | Running your own server |
+| [`sync-server/README.md`](sync-server/README.md) | Operators | Sync API deployment and all settings |
+| [`web-server/README.md`](web-server/README.md) | Operators | Website and dashboard deployment, adding pages |

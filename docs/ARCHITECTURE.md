@@ -10,7 +10,9 @@ See also:
 - [DEVELOPMENT.md](DEVELOPMENT.md) — building, running, testing, conventions.
 - [API.md](API.md) — the sync-server REST API and snapshot format.
 - [../README.md](../README.md) — user-facing overview and features.
-- [../server/README.md](../server/README.md) — deploying the sync server.
+- [../sync-server/README.md](../sync-server/README.md) — deploying the sync server.
+- [../web-server/README.md](../web-server/README.md) — the website and dashboard.
+- [../all-in-one/README.md](../all-in-one/README.md) — both in one program, for self-hosting.
 
 ---
 
@@ -39,7 +41,9 @@ server provides zero-knowledge multi-device sync.
 │  lib/core/debug_log                                                  │
 ├────────────────────────────── infrastructure ────────────────────────┤
 │  third_party/xterm  vendored xterm (patched)                         │
-│  server/            Go zero-knowledge sync server                    │
+│  sync-server/       Go zero-knowledge sync API                       │
+│  web-server/        Go website, web dashboard, admin panel           │
+│  all-in-one/        both servers in one program, for self-hosting    │
 └───────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -336,7 +340,7 @@ Conflicts resolve **last-write-wins by timestamp**.
 ## 7. Terminal layer — `lib/core/terminal/`
 
 - `themes.dart` — 37 terminal color-scheme presets: the built-in **Connexia**
-  theme (driven by `AppColors.*` so it follows custom palettes) plus 36
+  theme (driven by `AppColors.*` so it follows the app theme) plus 36
   community schemes (Dracula, Nord, Tokyo Night, Catppuccin Mocha, …).
   `terminalThemeByName(name)` falls back to the Connexia preset.
 - `scrollback_search.dart` — case-insensitive search over the scrollback
@@ -364,7 +368,7 @@ Keep patches localized; see `third_party/xterm/pubspec.yaml`.
 Two-tiered:
 
 - An outer `appSectionProvider` (`StateProvider<AppSection>`) swaps an
-  `IndexedStack` of the eight screens (see `nav.dart` for `enum AppSection`).
+  `IndexedStack` of the screens (see `nav.dart` for `enum AppSection`).
 - A nested `Navigator` (`appNavigatorKey`) handles pushed routes (e.g. SFTP)
   **below** the persistent title bar / tabs.
 
@@ -385,22 +389,36 @@ providers:
 | Screen | Role |
 |---|---|
 | `home_screen.dart` | Root scaffold: custom `WindowTitleBar` (desktop) / mobile title bar, nested navigator, `_AppShell` with sidebar + `IndexedStack` of sections. |
-| `hosts_screen.dart` | Host & group management: search, group drill-down, rubber-band multi-select, host/group cards, editor panels. Largest management screen (~1770 lines). |
+| `hosts_screen.dart` | Hosts and groups as cards or a list: search, protocol filters, drag-box and Ctrl+click selection, side panel with the editor. On a computer a click selects and a double click connects or opens the group; on a phone a tap does. |
 | `keys_screen.dart` | SSH key management: import (manual / file / drag-drop), generate via `ssh-keygen`, set passphrase, delete. Uses the shared `BandSelection` mixin. |
 | `known_hosts_screen.dart` | Host-key registry: copy fingerprint, remove. |
 | `snippets_screen.dart` | Reusable commands: run/paste into sessions, sort, editor panel. |
 | `logs_screen.dart` | Paginated session history (page size 50), infinite scroll, clear. |
-| `settings_screen.dart` | Four categories: Account, Terminal, Database, About. |
-| `terminal_screen.dart` | All SSH sessions in an `IndexedStack` of `_TerminalPane`s; keyboard handling, search overlay, snippets sidebar, mobile key toolbar, reconnect/auto-retry views. |
-| `sftp_screen.dart` | Two-pane SFTP file manager: local↔remote, host-to-host, transfers with progress/cancel, dual drag & drop, chmod/rename/delete. Largest screen (~3030 lines). |
+| `settings_screen.dart` | Account, Appearance, Terminal, Shortcuts, Your data, About. |
+| `metrics_screen.dart` | Watched servers and one tab per topic: overview with history, services, scheduled tasks, open ports, sign-ins, hardware. The parts are in `lib/ui/widgets/metrics/`. |
+| `tunnels_screen.dart` | Port forwards: start, stop, edit. |
+| `teams_screen.dart` | Shared workspaces: members, invites, roles, key change, activity. |
+| `active_connections_screen.dart` | Open sessions, shown on phones. |
+| `remote_screen.dart` | RDP and VNC sessions: picture, mouse, touch and keyboard input. |
+| `terminal_screen.dart` | All SSH and Telnet sessions in an `IndexedStack` of `_TerminalPane`s, or tiled: keyboard handling, find bar, snippets sidebar, phone key bar, connecting, trust and retry covers. |
+| `sftp_screen.dart` | Files: two sides, each this device or a host. The logic is in `lib/core/files/` (`file_place.dart` for local and SFTP folders, `transfer_queue.dart` for transfers), the lists in `file_pane.dart` and `transfers_card.dart`. |
 
 ### 8.4 Widgets (`lib/ui/widgets/`)
 
 | Widget | Role |
 |---|---|
-| `sidebar.dart` | Left nav rail; 224px expanded (≥1160px) / 64px collapsed. |
+| `kit.dart` | The shared pieces every page is made of: `AppPage`, cards, lists, pills, filter chips, search box, notices, confirm dialogs. |
+| `side_panel.dart` | The frame of a side panel and form fields. |
+| `slide_panel.dart` | Slides side panels in and out and closes them on a click next to them; asks first when a form has something unsaved. |
+| `app_menu.dart` | Menu items and the three dots button. |
+| `session_cover.dart` | What lies over a session that is connecting, failed or waits for trust. |
+| `command_palette.dart` | Search or connect (Ctrl+K). |
+| `remote_toolbar.dart` | The buttons that float over a remote desktop and make room after a moment. |
+| `card_anchor.dart` | Keeps a card at its place on the screen when a side panel changes the columns of the page. |
+| `line_icon.dart` | The thin icons of the design, for the sidebar, the top bar and the remote toolbar. |
+| `window_icon.dart` | Minimize, maximize, restore and close, drawn on whole pixels. |
+| `sidebar.dart` | Workspace switcher and the pages, full or compact. |
 | `window_title_bar.dart` | Custom desktop chrome: home/SFTP buttons, session tabs (status underline, inline rename, context menu), sidebar toggle, window controls; persists geometry (debounced 400 ms); `WindowResizeHandles` restore native resizing on the frameless window. |
-| `quick_connect_sheet.dart` | Ad-hoc connection bottom sheet with optional "Save this host". |
 | `host_details_panel.dart` | Host/group editor panels (auto-save, vault-encrypted passwords, group credential defaults, sticky Connect). |
 | `key_details_panel.dart` | Manual key entry + `ssh-keygen` generation panels. |
 | `key_select_field.dart` | Identity dropdown `FormField<String?>` replacement. |
@@ -411,12 +429,12 @@ providers:
 
 ### 8.5 Theming
 
-- `app_colors.dart` — `AppThemePalette` (12 named colors, JSON-persisted) and
-  `AppColors`, an `abstract final class` of **mutable statics** so a
-  user-selected palette can be swapped at runtime via `applyPalette(palette)`
-  (callers must rebuild). Also `hostColorOptions` (8 selectable accents).
-- `app_theme.dart` — `buildAppTheme()` returns a Material 3 dark `ThemeData`
-  seeded from `AppColors.accent`, using the **Inter** font.
+- `app_colors.dart` — `AppPalette` (every colour of one theme, a dark and a
+  light one) and `AppColors`, static getters on the palette in use. When the
+  theme changes every element is rebuilt, so never put `const` around a widget
+  that reads `AppColors`. The values match `base.css` of the web dashboard.
+- `app_theme.dart` — `buildAppTheme()` returns the Material 3 `ThemeData` for
+  the palette in use, with the **Inter** font.
 
 ### 8.6 Utilities
 
@@ -439,8 +457,6 @@ providers:
   credentials, prompts via `promptCredentials` if needed, opens a session via
   `sessionManagerProvider.openSession(HostConnectionRequest(...))`, then
   switches to `AppSection.terminals`.
-- `quickConnect(ref, request)` — raw connection request, switches to
-  terminals.
 - `resolveKeyMaterial(ref, identityId)` — decrypts the PEM and passphrase
   from the vault.
 
@@ -454,16 +470,19 @@ providers:
 
 ---
 
-## 10. Sync server — `server/`
+## 10. Servers — `sync-server/`, `web-server/`, `all-in-one/`
 
-A Go server split across `main.go` (handlers, HTTP, crypto, sessions,
-rate-limiting), `store.go` (storage abstraction), `dashboard.go` (stats +
-admin), and `site.go` (public website). Dependencies: stdlib +
+`sync-server/` serves the API and owns all data. `web-server/` serves the pages,
+stores nothing and forwards `/api/` to the sync server. `all-in-one/` runs both
+in one process.
+
+The sync server has its route table in `api/` and one package per concern in
+`internal/`. Dependencies: stdlib +
 `golang.org/x/crypto` (scrypt), `github.com/jackc/pgx/v5` (Postgres) and
 `modernc.org/sqlite` (pure-Go SQLite, no CGO). It is a drop-in replacement
 for the original Node.js server — same endpoints and on-disk format.
 
-### Storage — `store.go`
+### Storage — `internal/store/store.go`
 
 The server keeps its hot state in memory and persists every mutation through
 a `Store` interface. Two backends, selected by environment:
@@ -510,17 +529,18 @@ leaves the JSON files untouched as a backup.
 
 ### Web dashboard & website
 
-The server serves the full Connexia website from the same binary
-(templates in `server/templates/`, embedded via `//go:embed`):
+Served by `web-server/` (templates in `web/templates/`, embedded via
+`//go:embed`):
 
 - `/` — landing page with **live server stats** (accounts, snapshots,
   encrypted bytes, uptime) rendered server-side (SEO-friendly) and
   auto-refreshed by `/api/public/stats`.
-- `/features`, `/downloads`, `/docs`, `/pricing` — marketing pages.
+- Feature pages and `/docs`, all listed in `web/pages.go`.
 - `/register`, `/login`, `/account` — browser-based account management.
+- `/dashboard` — hosts, terminals and SFTP in the browser.
 - `/admin` — admin console (first-run registration when no admin exists,
   then requires admin sign-in).
-- `/robots.txt`, `/sitemap.xml`, `/assets/site.css`, `/assets/site.js`.
+- `/robots.txt`, `/sitemap.xml`, `/assets/`.
 
 Full endpoint reference: [API.md](API.md).
 
