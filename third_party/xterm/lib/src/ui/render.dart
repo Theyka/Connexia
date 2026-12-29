@@ -222,16 +222,22 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
 
     _updateViewportSize();
 
-    _updateScrollOffset();
-
     if (_stickToBottom) {
       // Correct to the exact max extent. Correcting against the snapped
       // [_scrollOffset] instead leaves the viewport a few pixels short of
       // the bottom (and oscillating there) whenever the content height is
       // not a whole multiple of the line height, which is the common case.
       // Painting still snaps to whole lines via [_scrollOffset].
+      //
+      // This has to come before the new dimensions are applied. A viewport
+      // that grows, like when the keyboard of a phone goes away, would
+      // otherwise be out of range for a moment. Bouncing physics then start
+      // to spring back to an extent that is outdated by the next frame, which
+      // looks like the user scrolled up and ends the sticking.
       _offset.correctBy(_maxScrollExtent - _offset.pixels);
     }
+
+    _updateScrollOffset();
   }
 
   /// Total height of the terminal in pixels. Includes scrollback buffer.

@@ -50,6 +50,17 @@ class HostConnectionRequest {
   });
 }
 
+/// What a modifier key on the bar above a phone's keyboard does.
+enum KeyLatch {
+  off,
+
+  /// Goes with the next key only.
+  once,
+
+  /// Goes with every key until it is turned off.
+  locked,
+}
+
 class TerminalSession extends ChangeNotifier {
   final String id;
   final HostConnectionRequest request;
@@ -109,11 +120,15 @@ class TerminalSession extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool ctrlLocked = false;
-  bool altLocked = false;
+  final ctrlLatch = ValueNotifier(KeyLatch.off);
+  final altLatch = ValueNotifier(KeyLatch.off);
 
-  bool ctrlOneShot = false;
-  bool altOneShot = false;
+  /// The next key has been sent, so [KeyLatch.once] is over.
+  void releaseLatches() {
+    for (final latch in [ctrlLatch, altLatch]) {
+      if (latch.value == KeyLatch.once) latch.value = KeyLatch.off;
+    }
+  }
 
   String? logId;
 
@@ -531,7 +546,10 @@ class SessionManager extends ChangeNotifier {
 
   void _writeToSession(TerminalSession session, String data) {
     if (session.isClosed) return;
-    final bytes = utf8.encode(_applyModifierLocks(session, data));
+    // Modifiers are for a typed character. Anything longer is pasted text, a
+    // key like an arrow, or an answer to a question of the server.
+    final typed = data.runes.length == 1;
+    final bytes = utf8.encode(typed ? _applyLatches(session, data) : data);
     final telnet = session.telnet;
     if (telnet != null) {
       telnet.write(bytes);
@@ -540,8 +558,7 @@ class SessionManager extends ChangeNotifier {
     } else {
       return;
     }
-    session.ctrlOneShot = false;
-    session.altOneShot = false;
+    if (typed) session.releaseLatches();
   }
 
   Future<void> _bumpLastConnected(TerminalSession session) {
@@ -1052,22 +1069,10 @@ class SessionManager extends ChangeNotifier {
   static String normalizePaste(String content) =>
       content.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
 
-  String _applyModifierLocks(TerminalSession session, String data) {
-    final ctrl = session.ctrlLocked || session.ctrlOneShot;
-    final alt = session.altLocked || session.altOneShot;
-    if (!ctrl && !alt) return data;
-    final buffer = StringBuffer();
-    for (final rune in data.runes) {
-      var char = String.fromCharCode(rune);
-      if (ctrl) {
-        char = _ctrlTransform(char);
-      }
-      if (alt) {
-        buffer.write('\u001b');
-      }
-      buffer.write(char);
-    }
-    return buffer.toString();
+  String _applyLatches(TerminalSession session, String char) {
+    final ctrl = session.ctrlLatch.value != KeyLatch.off;
+    final alt = session.altLatch.value != KeyLatch.off;
+    return '${alt ? '\u001b' : ''}${ctrl ? _ctrlTransform(char) : char}';
   }
 
   static String _ctrlTransform(String char) {

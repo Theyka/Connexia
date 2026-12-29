@@ -6,12 +6,73 @@ import '../utils/popover.dart';
 import 'side_panel.dart';
 
 class SelectOption<T> {
-  const SelectOption(this.value, this.label, {this.subtitle, this.icon});
+  const SelectOption(
+    this.value,
+    this.label, {
+    this.subtitle,
+    this.icon,
+    this.iconColor,
+  });
 
   final T value;
   final String label;
   final String? subtitle;
   final IconData? icon;
+  final Color? iconColor;
+}
+
+/// Lets the user pick one of [options] in a sheet at the bottom of a phone.
+Future<SelectOption<T>?> showSelectSheet<T extends Object?>({
+  required BuildContext context,
+  required List<SelectOption<T>> options,
+  T? selected,
+  bool searchable = true,
+  bool autofocus = true,
+}) {
+  return showModalBottomSheet<SelectOption<T>>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    builder: (context) {
+      return Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Container(
+          decoration: BoxDecoration(
+            color: AppColors.card,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(top: 10, bottom: 6),
+                  decoration: BoxDecoration(
+                    color: AppColors.borderStrong,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                Flexible(
+                  child: _SelectPanel<T>(
+                    options: options,
+                    selected: selected,
+                    searchable: searchable,
+                    autofocus: autofocus,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }
 
 class SelectField<T extends Object?> extends StatefulWidget {
@@ -60,7 +121,12 @@ class _SelectFieldState<T extends Object?> extends State<SelectField<T>> {
     final searchable = widget.searchable ?? widget.options.length >= 8;
     final SelectOption<T>? picked;
     if (_isTouch) {
-      picked = await _showSheet(searchable);
+      picked = await showSelectSheet(
+        context: context,
+        options: widget.options,
+        selected: widget.value,
+        searchable: searchable,
+      );
     } else {
       picked = await showPopover(
         context: context,
@@ -75,53 +141,6 @@ class _SelectFieldState<T extends Object?> extends State<SelectField<T>> {
     if (!mounted) return;
     setState(() => _open = false);
     if (picked != null) widget.onChanged(picked.value);
-  }
-
-  Future<SelectOption<T>?> _showSheet(bool searchable) {
-    return showModalBottomSheet<SelectOption<T>>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) {
-        return Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.viewInsetsOf(context).bottom,
-          ),
-          child: Container(
-            decoration: BoxDecoration(
-              color: AppColors.card,
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(20),
-              ),
-              border: Border.all(color: AppColors.border),
-            ),
-            child: SafeArea(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 36,
-                    height: 4,
-                    margin: const EdgeInsets.only(top: 10, bottom: 6),
-                    decoration: BoxDecoration(
-                      color: AppColors.borderStrong,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                  Flexible(
-                    child: _SelectPanel<T>(
-                      options: widget.options,
-                      selected: widget.value,
-                      searchable: searchable,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
   }
 
   @override
@@ -196,11 +215,13 @@ class _SelectPanel<T extends Object?> extends StatefulWidget {
     required this.options,
     required this.selected,
     required this.searchable,
+    this.autofocus = true,
   });
 
   final List<SelectOption<T>> options;
   final T? selected;
   final bool searchable;
+  final bool autofocus;
 
   @override
   State<_SelectPanel<T>> createState() => _SelectPanelState<T>();
@@ -243,7 +264,7 @@ class _SelectPanelState<T extends Object?> extends State<_SelectPanel<T>> {
                 Expanded(
                   child: TextField(
                     controller: _searchController,
-                    autofocus: true,
+                    autofocus: widget.autofocus,
                     onChanged: (v) => setState(() => _query = v),
                     onSubmitted: (_) {
                       if (filtered.isNotEmpty) {
@@ -254,9 +275,14 @@ class _SelectPanelState<T extends Object?> extends State<_SelectPanel<T>> {
                       fontSize: 13.5,
                       color: AppColors.textPrimary,
                     ),
-                    decoration: const InputDecoration.collapsed(
-                      hintText: 'Search',
-                    ).copyWith(filled: false),
+                    decoration:
+                        const InputDecoration.collapsed(
+                          hintText: 'Search',
+                        ).copyWith(
+                          filled: false,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                        ),
                   ),
                 ),
               ],
@@ -301,9 +327,11 @@ class _SelectPanelState<T extends Object?> extends State<_SelectPanel<T>> {
                               Icon(
                                 option.icon,
                                 size: 16,
-                                color: selected
-                                    ? AppColors.accent
-                                    : AppColors.textSecondary,
+                                color:
+                                    option.iconColor ??
+                                    (selected
+                                        ? AppColors.accent
+                                        : AppColors.textSecondary),
                               ),
                               const SizedBox(width: 10),
                             ],

@@ -9,6 +9,26 @@ use crate::{
     Sequence, State, Written, general_err, reason_err,
 };
 
+/// Opt-in diagnostic sink that mirrors the host application's `CONNEXIA_RDP_TRACE`
+/// logger. This crate cannot reach the app's logger, so out-of-order PDU
+/// diagnostics are appended to the same file the app writes
+/// (`CONNEXIA_RDP_TRACE_FILE`, defaulting to `connexia-rdp-trace.log` in the
+/// temp directory) when `CONNEXIA_RDP_TRACE` is set.
+fn trace_rdp(message: &str) {
+    if std::env::var_os("CONNEXIA_RDP_TRACE").is_none() {
+        return;
+    }
+
+    let path = std::env::var_os("CONNEXIA_RDP_TRACE_FILE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("connexia-rdp-trace.log"));
+
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        use std::io::Write as _;
+        let _ = writeln!(file, "[ironrdp-connector] {message}");
+    }
+}
+
 /// Represents the Capability Exchange and Connection Finalization phases
 /// of the connection sequence (section [1.3.1.1]).
 ///
@@ -140,22 +160,40 @@ impl Sequence for ConnectionActivationSequence {
                     );
                 }
 
-                // Some servers (e.g. GNOME Remote Desktop) send a ServerDeactivateAll PDU
-                // before ServerDemandActive as part of a Deactivation-Reactivation Sequence
-                // (MS-RDPBCGR §1.3.1.3). Skip it and stay in the same state to wait for
-                // the actual DemandActive PDU.
+                // Some servers send PDUs out of order here, before the Server Demand Active
+                // PDU this state expects:
                 //
-                // The decoded PDU is intentionally discarded: the DeactivateAll body carries
-                // no payload we need during initial activation.
-                if matches!(
-                    share_control_ctx.pdu,
-                    rdp::headers::ShareControlPdu::ServerDeactivateAll(_)
-                ) {
-                    debug!(
-                        "Skipping Server Deactivate All PDU received during Capabilities Exchange, awaiting Server Demand Active"
-                    );
-                    self.state = ConnectionActivationState::CapabilitiesExchange;
-                    return Ok(Written::Nothing);
+                // * GNOME Remote Desktop and others send a ServerDeactivateAll as part of a
+                //   Deactivation-Reactivation Sequence (MS-RDPBCGR §1.3.1.3).
+                // * Legacy / non-Microsoft stacks (typically reached over Standard RDP
+                //   Security) may push a session-data PDU (Synchronize, Font Map, Save
+                //   Session Info, even a desktop Update) first.
+                //
+                // FreeRDP tolerates both, so we log the PDU and stay in this state until the
+                // actual ServerDemandActive arrives instead of aborting the connection. The
+                // decoded body carries nothing we need during initial activation: the server
+                // re-sends any session data after the Demand/Confirm Active exchange.
+                match &share_control_ctx.pdu {
+                    rdp::headers::ShareControlPdu::ServerDeactivateAll(_) => {
+                        debug!(
+                            "Skipping Server Deactivate All PDU received during Capabilities Exchange, awaiting Server Demand Active"
+                        );
+                        self.state = ConnectionActivationState::CapabilitiesExchange;
+                        return Ok(Written::Nothing);
+                    }
+                    rdp::headers::ShareControlPdu::Data(data) => {
+                        let kind = data.share_data_pdu.as_short_name();
+                        warn!(
+                            pdu = kind,
+                            "Skipping out-of-order session data PDU received during Capabilities Exchange, awaiting Server Demand Active"
+                        );
+                        trace_rdp(&format!(
+                            "CapabilitiesExchange: skipped out-of-order Data PDU ({kind}); awaiting Server Demand Active"
+                        ));
+                        self.state = ConnectionActivationState::CapabilitiesExchange;
+                        return Ok(Written::Nothing);
+                    }
+                    _ => {}
                 }
 
                 let capability_sets = if let rdp::headers::ShareControlPdu::ServerDemandActive(server_demand_active) =

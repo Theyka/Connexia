@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -41,7 +41,8 @@ class _TypedTextState extends State<TypedText> with TextInputClient {
   /// that are on their way.
   String _seen = '';
 
-  bool get _enabled => widget.enabled ?? Platform.isWindows;
+  bool get _enabled =>
+      widget.enabled ?? defaultTargetPlatform == TargetPlatform.windows;
 
   @override
   void initState() {

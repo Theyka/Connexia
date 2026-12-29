@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -22,6 +22,11 @@ import '../widgets/session_tab.dart';
 import '../widgets/snippets_sidebar.dart';
 import '../widgets/typed_text.dart';
 
+/// Whether typing happens on a keyboard on the screen.
+bool get _isTouch =>
+    defaultTargetPlatform == TargetPlatform.android ||
+    defaultTargetPlatform == TargetPlatform.iOS;
+
 class TerminalScreen extends ConsumerStatefulWidget {
   const TerminalScreen({super.key});
 
@@ -40,8 +45,23 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
 
   final Map<String, double> _sessionFontSize = {};
 
+  /// The keyboard was put away on purpose. It stays away until the terminal
+  /// gets the focus again.
+  bool _keyboardHidden = false;
+
   FocusNode _focusNodeFor(TerminalSession session) =>
-      _paneFocusNodes.putIfAbsent(session.id, FocusNode.new);
+      _paneFocusNodes.putIfAbsent(session.id, () {
+        final node = FocusNode();
+        node.addListener(() {
+          if (node.hasFocus) _keyboardHidden = false;
+        });
+        return node;
+      });
+
+  void _hideKeyboard() {
+    _keyboardHidden = true;
+    FocusManager.instance.primaryFocus?.unfocus();
+  }
 
   double _fontSizeFor(TerminalSession session, double global) =>
       _sessionFontSize[session.id] ?? global;
@@ -112,6 +132,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
       search: _searchFor(session),
       showSearch: _showSearch && session.id == activeId,
       onToggleSearch: () => setState(() => _showSearch = !_showSearch),
+      onHideKeyboard: _hideKeyboard,
       onKeyEvent: (node, event) => _handleKeyEvent(session, node, event),
       onZoom: (delta) => _zoomBy(delta, session),
       onZoomReset: () => _zoomReset(session),
@@ -459,7 +480,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen>
     final inTerminals = ref.watch(appSectionProvider) == AppSection.terminals;
     if (inTerminals && snippetEditor == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_isTypingHere()) {
+        if (mounted && !_keyboardHidden && !_isTypingHere()) {
           _paneFocusNodes[active.id]?.requestFocus();
         }
       });
@@ -600,6 +621,7 @@ class _TerminalPane extends StatefulWidget {
   final ScrollbackSearch search;
   final bool showSearch;
   final VoidCallback onToggleSearch;
+  final VoidCallback onHideKeyboard;
   final FocusOnKeyEventCallback onKeyEvent;
   final ValueChanged<int> onZoom;
   final VoidCallback onZoomReset;
@@ -624,6 +646,7 @@ class _TerminalPane extends StatefulWidget {
     required this.search,
     required this.showSearch,
     required this.onToggleSearch,
+    required this.onHideKeyboard,
     required this.onKeyEvent,
     required this.onZoom,
     required this.onZoomReset,
@@ -713,6 +736,10 @@ class _TerminalPaneState extends State<_TerminalPane> {
             return '';
           },
         );
+    _scrollToBottom();
+  }
+
+  void _scrollToBottom() {
     if (_terminalScrollController.hasClients) {
       _terminalScrollController.jumpTo(
         _terminalScrollController.position.maxScrollExtent,
@@ -825,7 +852,7 @@ class _TerminalPaneState extends State<_TerminalPane> {
     final address = '${session.request.address}:${session.request.port}';
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isMobile = Platform.isAndroid || Platform.isIOS;
+        final isMobile = _isTouch;
         final terminalSize = isMobile
             ? Size(
                 constraints.maxWidth,
@@ -880,8 +907,8 @@ class _TerminalPaneState extends State<_TerminalPane> {
             autofocus: widget.isActive,
             focusNode: widget.focusNode,
 
-            hardwareKeyboardOnly: !Platform.isAndroid && !Platform.isIOS,
-            deleteDetection: Platform.isIOS,
+            hardwareKeyboardOnly: !isMobile,
+            deleteDetection: defaultTargetPlatform == TargetPlatform.iOS,
             onKeyEvent: widget.onKeyEvent,
             onTapUp: (_, _) {
               widget.focusNode.requestFocus();
@@ -919,7 +946,14 @@ class _TerminalPaneState extends State<_TerminalPane> {
                         ),
                       ),
                     ),
-                    if (isMobile) _MobileKeyToolbar(session: session),
+                    if (isMobile)
+                      _MobileKeyToolbar(
+                        session: session,
+                        focusNode: widget.focusNode,
+                        onCopy: _copy,
+                        onPaste: _paste,
+                        onHideKeyboard: widget.onHideKeyboard,
+                      ),
                   ],
                 ),
               ),
@@ -1042,10 +1076,19 @@ class _TerminalPaneState extends State<_TerminalPane> {
 
   Future<void> _paste() async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final text = data?.text;
-    if (text != null) {
-      widget.session.terminal.paste(SessionManager.normalizePaste(text));
-    }
+    if (!mounted) return;
+    final text = data?.text ?? '';
+    if (text.isEmpty) return showMessage(context, 'Nothing to paste');
+    widget.session.terminal.paste(SessionManager.normalizePaste(text));
+    _scrollToBottom();
+  }
+
+  void _copy() {
+    final text = _selectedText();
+    if (text == null || text.isEmpty) return;
+    // No message: it would cover the bar, and the selection goes away.
+    Clipboard.setData(ClipboardData(text: text));
+    widget.session.controller.clearSelection();
   }
 
   Future<void> _showContextMenu(BuildContext context, Offset position) async {
@@ -1281,19 +1324,38 @@ class _TextSizeBar extends StatelessWidget {
   }
 }
 
+/// The keys that a phone's keyboard does not have. They scroll sideways; what
+/// is needed all the time stays at the right.
 class _MobileKeyToolbar extends StatefulWidget {
-  const _MobileKeyToolbar({required this.session});
+  const _MobileKeyToolbar({
+    required this.session,
+    required this.focusNode,
+    required this.onCopy,
+    required this.onPaste,
+    required this.onHideKeyboard,
+  });
 
   static const double kHeight = 46;
 
   final TerminalSession session;
+
+  /// Has the focus while the keyboard is open.
+  final FocusNode focusNode;
+  final VoidCallback onCopy;
+  final VoidCallback onPaste;
+  final VoidCallback onHideKeyboard;
 
   @override
   State<_MobileKeyToolbar> createState() => _MobileKeyToolbarState();
 }
 
 class _MobileKeyToolbarState extends State<_MobileKeyToolbar> {
-  Timer? _oneShotTimer;
+  static const _arrows = <(String, IconData, TerminalKey)>[
+    ('Up', Icons.keyboard_arrow_up, TerminalKey.arrowUp),
+    ('Down', Icons.keyboard_arrow_down, TerminalKey.arrowDown),
+    ('Left', Icons.keyboard_arrow_left, TerminalKey.arrowLeft),
+    ('Right', Icons.keyboard_arrow_right, TerminalKey.arrowRight),
+  ];
 
   static const _navKeys = <(String, TerminalKey)>[
     ('Esc', TerminalKey.escape),
@@ -1306,53 +1368,66 @@ class _MobileKeyToolbarState extends State<_MobileKeyToolbar> {
     ('Del', TerminalKey.delete),
   ];
 
+  /// Runs while another tap on [_lastTapped] makes a double tap.
+  Timer? _doubleTap;
+  ValueNotifier<KeyLatch>? _lastTapped;
+  bool _lastTurnedOn = false;
+
   TerminalSession get _session => widget.session;
 
   @override
   void dispose() {
-    _oneShotTimer?.cancel();
+    _doubleTap?.cancel();
     super.dispose();
   }
 
   void _sendKey(TerminalKey key) {
     final session = _session;
-    final ctrl = session.ctrlLocked || session.ctrlOneShot;
-    final alt = session.altLocked || session.altOneShot;
-    session.ctrlOneShot = false;
-    session.altOneShot = false;
-    _oneShotTimer?.cancel();
+    final ctrl = session.ctrlLatch.value != KeyLatch.off;
+    final alt = session.altLatch.value != KeyLatch.off;
+    session.releaseLatches();
     session.terminal.keyInput(key, ctrl: ctrl, alt: alt);
-    setState(() {});
   }
 
-  void _armOneShot(bool ctrl) {
-    final session = _session;
-    setState(() {
-      if (ctrl) {
-        session.ctrlOneShot = true;
-      } else {
-        session.altOneShot = true;
-      }
-    });
-    _oneShotTimer?.cancel();
-    _oneShotTimer = Timer(const Duration(seconds: 5), () {
-      if (!mounted) return;
-      setState(() {
-        session.ctrlOneShot = false;
-        session.altOneShot = false;
-      });
-    });
+  /// A tap turns the key on for one key press, or off. A double tap locks it.
+  /// The first tap counts at once instead of waiting for a second one.
+  void _tapModifier(ValueNotifier<KeyLatch> latch) {
+    final isOn = latch.value != KeyLatch.off;
+    // When a key was sent in between, this is a new tap: quick Ctrl+C twice.
+    final isSecond =
+        identical(_lastTapped, latch) &&
+        (_doubleTap?.isActive ?? false) &&
+        isOn == _lastTurnedOn;
+    _doubleTap?.cancel();
+    if (isSecond) {
+      // A double tap on a locked key only unlocks it.
+      if (isOn) latch.value = KeyLatch.locked;
+      return;
+    }
+    latch.value = isOn ? KeyLatch.off : KeyLatch.once;
+    _lastTapped = latch;
+    _lastTurnedOn = !isOn;
+    _doubleTap = Timer(kDoubleTapTimeout, () {});
   }
 
-  void _toggleLock(bool ctrl) {
-    final session = _session;
-    setState(() {
-      if (ctrl) {
-        session.ctrlLocked = !session.ctrlLocked;
-      } else {
-        session.altLocked = !session.altLocked;
-      }
-    });
+  /// Also when new output has moved the selected text.
+  bool get _hasSelection {
+    final controller = _session.controller;
+    return controller.selection != null ||
+        controller.effectiveFrozenRange(controller.frozenAbsoluteStartIndex) !=
+            null;
+  }
+
+  Widget _modifier(String label, ValueNotifier<KeyLatch> latch) {
+    return ValueListenableBuilder(
+      valueListenable: latch,
+      builder: (context, value, _) => _KeyChip(
+        label: label,
+        highlighted: value != KeyLatch.off,
+        locked: value == KeyLatch.locked,
+        onTap: () => _tapModifier(latch),
+      ),
+    );
   }
 
   @override
@@ -1366,64 +1441,77 @@ class _MobileKeyToolbarState extends State<_MobileKeyToolbar> {
           color: AppColors.canvas,
           border: Border(top: BorderSide(color: AppColors.borderStrong)),
         ),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          child: Row(
-            children: [
-              _KeyChip(
-                label: 'Ctrl',
-                highlighted: session.ctrlLocked || session.ctrlOneShot,
-                locked: session.ctrlLocked,
-                onTap: () => _armOneShot(true),
-                onDoubleTap: () => _toggleLock(true),
+        child: Row(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Row(
+                  children: [
+                    _modifier('Ctrl', session.ctrlLatch),
+                    const SizedBox(width: 4),
+                    _modifier('Alt', session.altLatch),
+                    const _KeyChipDivider(),
+                    for (final (label, icon, key) in _arrows) ...[
+                      _KeyChip(
+                        icon: icon,
+                        label: label,
+                        iconOnly: true,
+                        onTap: () => _sendKey(key),
+                      ),
+                      const SizedBox(width: 4),
+                    ],
+                    const _KeyChipDivider(),
+                    for (final (label, key) in _navKeys) ...[
+                      _KeyChip(label: label, onTap: () => _sendKey(key)),
+                      const SizedBox(width: 4),
+                    ],
+                  ],
+                ),
               ),
-              const SizedBox(width: 4),
-              _KeyChip(
-                label: 'Alt',
-                highlighted: session.altLocked || session.altOneShot,
-                locked: session.altLocked,
-                onTap: () => _armOneShot(false),
-                onDoubleTap: () => _toggleLock(false),
-              ),
-              const _KeyChipDivider(),
-              _KeyChip(
-                icon: Icons.keyboard_arrow_up,
-                label: 'Up',
-                onTap: () => _sendKey(TerminalKey.arrowUp),
-              ),
-              const SizedBox(width: 4),
-              _KeyChip(
-                icon: Icons.keyboard_arrow_down,
-                label: 'Down',
-                onTap: () => _sendKey(TerminalKey.arrowDown),
-              ),
-              const SizedBox(width: 4),
-              _KeyChip(
-                icon: Icons.keyboard_arrow_left,
-                label: 'Left',
-                onTap: () => _sendKey(TerminalKey.arrowLeft),
-              ),
-              const SizedBox(width: 4),
-              _KeyChip(
-                icon: Icons.keyboard_arrow_right,
-                label: 'Right',
-                onTap: () => _sendKey(TerminalKey.arrowRight),
-              ),
-              const _KeyChipDivider(),
-              for (final (label, key) in _navKeys) ...[
-                _KeyChip(label: label, onTap: () => _sendKey(key)),
-                const SizedBox(width: 4),
-              ],
-              const _KeyChipDivider(),
-              _KeyChip(
-                icon: Icons.keyboard_hide_outlined,
-                label: 'Hide',
-                onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
-              ),
-              const SizedBox(width: 6),
-            ],
-          ),
+            ),
+            Container(width: 1, color: AppColors.borderStrong),
+            const SizedBox(width: 6),
+            ListenableBuilder(
+              listenable: session.controller,
+              builder: (context, _) => !_hasSelection
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: _KeyChip(
+                        icon: Icons.copy_outlined,
+                        label: 'Copy',
+                        iconOnly: true,
+                        onTap: widget.onCopy,
+                      ),
+                    ),
+            ),
+            _KeyChip(
+              icon: Icons.content_paste,
+              label: 'Paste',
+              iconOnly: true,
+              onTap: widget.onPaste,
+            ),
+            const SizedBox(width: 4),
+            ListenableBuilder(
+              listenable: widget.focusNode,
+              builder: (context, _) => widget.focusNode.hasFocus
+                  ? _KeyChip(
+                      icon: Icons.keyboard_hide_outlined,
+                      label: 'Hide keyboard',
+                      iconOnly: true,
+                      onTap: widget.onHideKeyboard,
+                    )
+                  : _KeyChip(
+                      icon: Icons.keyboard_outlined,
+                      label: 'Show keyboard',
+                      iconOnly: true,
+                      onTap: widget.focusNode.requestFocus,
+                    ),
+            ),
+            const SizedBox(width: 6),
+          ],
         ),
       ),
     );
@@ -1448,65 +1536,69 @@ class _KeyChip extends StatelessWidget {
   const _KeyChip({
     required this.label,
     this.icon,
+    this.iconOnly = false,
     this.highlighted = false,
     this.locked = false,
     required this.onTap,
-    this.onDoubleTap,
   });
 
   final String label;
   final IconData? icon;
+
+  /// Leaves [label] to screen readers.
+  final bool iconOnly;
   final bool highlighted;
   final bool locked;
   final VoidCallback onTap;
-  final VoidCallback? onDoubleTap;
 
   @override
   Widget build(BuildContext context) {
     final color = highlighted ? AppColors.accent : AppColors.textPrimary;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      onDoubleTap: onDoubleTap,
-      child: Container(
-        height: 34,
-        constraints: const BoxConstraints(minWidth: 38),
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: highlighted ? AppColors.tint : AppColors.card,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: highlighted ? AppColors.navLine : AppColors.border,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              Icon(icon, size: 15, color: color),
-              const SizedBox(width: 3),
-            ],
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: color,
-              ),
+    return Semantics(
+      button: true,
+      label: iconOnly ? label : null,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          height: 34,
+          constraints: const BoxConstraints(minWidth: 38),
+          padding: EdgeInsets.symmetric(horizontal: iconOnly ? 0 : 10),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: highlighted ? AppColors.tint : AppColors.card,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: highlighted ? AppColors.navLine : AppColors.border,
             ),
-            if (locked) ...[
-              const SizedBox(width: 4),
-              Container(
-                width: 5,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: AppColors.accent,
-                  shape: BoxShape.circle,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) Icon(icon, size: 18, color: color),
+              if (icon != null && !iconOnly) const SizedBox(width: 3),
+              if (!iconOnly)
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: color,
+                  ),
                 ),
-              ),
+              if (locked) ...[
+                const SizedBox(width: 4),
+                Container(
+                  width: 5,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: AppColors.accent,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

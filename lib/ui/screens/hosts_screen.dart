@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -18,6 +19,7 @@ import '../widgets/card_picking.dart';
 import '../widgets/host_details_panel.dart';
 import '../widgets/kit.dart';
 import '../widgets/multi_select_bar.dart';
+import '../widgets/select_field.dart';
 import '../widgets/slide_panel.dart';
 
 enum _GroupChoice { groupOnly, withHosts }
@@ -44,6 +46,9 @@ class _HostsScreenState extends ConsumerState<HostsScreen>
     with BandSelection, CardPicking {
   static const _all = 'all';
   static const _favorites = 'favorites';
+
+  /// How many groups a phone shows above the hosts. The rest is in a sheet.
+  static const _phoneGroups = 4;
 
   final _search = TextEditingController();
   String _query = '';
@@ -150,6 +155,56 @@ class _HostsScreenState extends ConsumerState<HostsScreen>
 
     return hosts.toList()..sort(sort == HostSort.name ? byName : byUse);
   }
+
+  /// The groups that get a card when there is no room for all [groups].
+  List<Group> _firstGroups(List<Group> groups, HostSort sort) {
+    final sorted = _byName(groups);
+    if (sort == HostSort.lastUsed) {
+      final used = <String, DateTime>{};
+      for (final Host(:groupId, :lastConnected) in _hosts) {
+        if (groupId == null || lastConnected == null) continue;
+        final last = used[groupId];
+        if (last == null || lastConnected.isAfter(last)) {
+          used[groupId] = lastConnected;
+        }
+      }
+      final never = DateTime.fromMillisecondsSinceEpoch(0);
+      mergeSort(
+        sorted,
+        compare: (a, b) => (used[b.id] ?? never).compareTo(used[a.id] ?? never),
+      );
+    }
+    return sorted.take(_phoneGroups).toList();
+  }
+
+  static List<Group> _byName(List<Group> groups) =>
+      groups.toList()
+        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+
+  Future<void> _pickGroup(List<Group> groups) async {
+    final sizes = <String, int>{};
+    for (final Host(:groupId) in _hosts) {
+      if (groupId != null) sizes[groupId] = (sizes[groupId] ?? 0) + 1;
+    }
+    final picked = await showSelectSheet(
+      context: context,
+      autofocus: false,
+      options: [
+        for (final group in _byName(groups))
+          SelectOption(
+            group.id,
+            group.name,
+            subtitle: plural(sizes[group.id] ?? 0, 'host'),
+            icon: Icons.folder_outlined,
+            iconColor: _groupColor(group),
+          ),
+      ],
+    );
+    if (picked != null && mounted) _openGroup(picked.value);
+  }
+
+  static Color _groupColor(Group group) =>
+      group.color == null ? AppColors.folder : Color(group.color!);
 
   @override
   Widget build(BuildContext context) {
@@ -270,6 +325,12 @@ class _HostsScreenState extends ConsumerState<HostsScreen>
       for (final host in list) _hostKey(host.id),
     ]);
 
+    final phone = isPhone(context);
+    final moreGroups = phone && shownGroups.length > _phoneGroups;
+    final groupCards = moreGroups
+        ? _firstGroups(shownGroups, prefs.hostSort)
+        : shownGroups;
+
     const groupGrid = CardGridDelegate(minWidth: 210, height: 70);
     const hostGrid = CardGridDelegate(minWidth: 258, height: 112);
     final side = AppPage.padding(context);
@@ -368,23 +429,28 @@ class _HostsScreenState extends ConsumerState<HostsScreen>
                 'Groups',
                 count: shownGroups.length,
                 first: true,
+                trailing: moreGroups
+                    ? TextButton(
+                        style: smallButtonStyle(),
+                        onPressed: () => _pickGroup(shownGroups),
+                        child: const Text('Show all'),
+                      )
+                    : null,
               ),
             ),
           ),
-          if (isPhone(context))
-            SliverToBoxAdapter(
-              child: SizedBox(
-                height: 70,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  padding: side,
-                  itemCount: shownGroups.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 12),
-                  itemBuilder: (context, index) => SizedBox(
-                    width: 216,
-                    child: _groupCard(shownGroups[index], connected),
-                  ),
+          if (phone)
+            SliverPadding(
+              padding: side,
+              sliver: SliverGrid.builder(
+                gridDelegate: const CardGridDelegate(
+                  minWidth: 150,
+                  height: 60,
+                  gap: 10,
                 ),
+                itemCount: groupCards.length,
+                itemBuilder: (context, index) =>
+                    _groupCard(groupCards[index], connected, small: true),
               ),
             )
           else
@@ -462,14 +528,16 @@ class _HostsScreenState extends ConsumerState<HostsScreen>
     }
   }
 
-  Widget _groupCard(Group group, Set<String> connected) {
+  Widget _groupCard(Group group, Set<String> connected, {bool small = false}) {
     final key = _groupKey(group.id);
     final inside = _hosts.where((host) => host.groupId == group.id);
     final on = inside.where((host) => connected.contains(host.id)).length;
     return HoverCard(
       key: bandCardKey(key),
       selected: _isSelected(key, isGroup: true, id: group.id),
-      padding: const EdgeInsets.fromLTRB(13, 12, 9, 12),
+      padding: small
+          ? const EdgeInsets.symmetric(horizontal: 11, vertical: 8)
+          : const EdgeInsets.fromLTRB(13, 12, 9, 12),
       onTap: () => tapCard(key, () => _openGroup(group.id)),
       onMenu: (at) => _groupMenu(group, at),
       onHover: (value) => _hovered(HoveredEditKind.group, group.id, value),
@@ -477,9 +545,10 @@ class _HostsScreenState extends ConsumerState<HostsScreen>
         children: [
           IconTile(
             Icons.folder_outlined,
-            color: group.color == null ? AppColors.folder : Color(group.color!),
+            color: _groupColor(group),
+            small: small,
           ),
-          const SizedBox(width: 12),
+          SizedBox(width: small ? 10 : 12),
           Expanded(
             child: CardText(
               group.name,
@@ -488,7 +557,8 @@ class _HostsScreenState extends ConsumerState<HostsScreen>
                   : plural(inside.length, 'host'),
             ),
           ),
-          MoreButton(onOpen: (at) => _groupMenu(group, at)),
+          // A small card has the menu on a long press.
+          if (!small) MoreButton(onOpen: (at) => _groupMenu(group, at)),
         ],
       ),
     );

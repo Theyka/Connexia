@@ -1,4 +1,4 @@
-package com.connexia.connexia
+package com.theyka.connexia
 
 import android.app.Notification
 import android.app.NotificationChannel
